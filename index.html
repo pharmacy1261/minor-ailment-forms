@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Minor Ailment Forms</title>
+<meta name="claude:search" content="A sign-in protected tool for filling in Ontario pharmacist minor ailment and oseltamivir (flu) assessment and prescription forms. Pick a condition from a grid of picture tiles, run a quick eligibility check, complete the assessment and treatment checklists, choose prescribed, self-care or referred, and download the finished form as a PDF. A setup screen holds the pharmacy details and an activity screen shows visit counts. A calm layout in deep teal with a coral accent, line-drawn condition icons and soft rounded cards. Also called a minor ailments prescribing form filler.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=Figtree:ital,wght@0,400;0,500;0,600;1,400&display=swap">
+<style>
+/* Layout idea: a deep teal masthead with a coral rule, a teal welcome panel holding the search, then white section cards with tinted headers on cool paper; a tile grid as the front door, then one column of form cards that tint as they are filled in. */
+:root{--bg:#f1f5f4;--surface:#ffffff;--ink:#10282c;--muted:#56696c;--line:#d5e0df;--accent:#0d7377;--accent-ink:#ffffff;--tint:#dcefee;--brand:#f0663f;--nav:#0b3138;--nav2:#12656b;--field:#f6f9f9;--warm:#f2b23e;--bad:#b3261e;--good:#1c6e45;
+  --shadow:0 1px 2px rgba(16,40,44,.06),0 10px 28px rgba(16,40,44,.08);
+  --display:"Bricolage Grotesque","Trebuchet MS","Segoe UI",sans-serif;--body:"Figtree","Segoe UI",Roboto,Arial,sans-serif}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#0b1415;--surface:#121f21;--ink:#e4efef;--muted:#93a9aa;--line:#23383a;--accent:#5fd0cd;--accent-ink:#04201f;--tint:#15302f;--brand:#ff8a66;--nav:#0a2529;--nav2:#0f4a4f;--field:#0e191a;--warm:#f2b23e;--bad:#ff9a8c;--good:#7fd6a2;--shadow:0 1px 2px rgba(0,0,0,.4),0 10px 28px rgba(0,0,0,.28)}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#0b1415;--surface:#121f21;--ink:#e4efef;--muted:#93a9aa;--line:#23383a;--accent:#5fd0cd;--accent-ink:#04201f;--tint:#15302f;--brand:#ff8a66;--nav:#0a2529;--nav2:#0f4a4f;--field:#0e191a;--warm:#f2b23e;--bad:#ff9a8c;--good:#7fd6a2;--shadow:0 1px 2px rgba(0,0,0,.4),0 10px 28px rgba(0,0,0,.28)}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:radial-gradient(1100px 420px at 50% -140px,var(--tint),transparent 70%) no-repeat var(--bg);color:var(--ink);font:400 16px/1.5 var(--body);min-height:100vh}
+[hidden]{display:none!important}
+h1,h2{font-family:var(--display);font-weight:700;letter-spacing:-.01em;text-wrap:balance;margin:0}
+main{max-width:900px;margin:0 auto;padding:28px 16px 210px}
+button,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border-radius:999px;border:1px solid var(--accent);background:var(--accent);color:var(--accent-ink);padding:10px 20px;font-weight:600;transition:transform .12s,box-shadow .12s,background .12s,border-color .12s}
+button:hover:not(:disabled){box-shadow:0 4px 14px color-mix(in srgb,var(--accent) 30%,transparent)}
+button:active:not(:disabled){transform:translateY(1px)}
+button.ghost{background:transparent;color:var(--accent);border-color:color-mix(in srgb,var(--accent) 45%,var(--line))}
+button.ghost:hover:not(:disabled){background:var(--tint);box-shadow:none}
+button.small{padding:5px 13px;font-size:14px}
+button:disabled{opacity:.55;cursor:default}
+:focus-visible{outline:3px solid color-mix(in srgb,var(--accent) 55%,transparent);outline-offset:2px}
+input[type=text],input[type=password],input[type=date],input:not([type]),textarea,select{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);transition:border-color .12s,box-shadow .12s}
+select{font:inherit;color:inherit}
+input:not([type=checkbox]):hover,textarea:hover,select:hover{border-color:color-mix(in srgb,var(--accent) 40%,var(--line))}
+input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 20%,transparent)}
+.note{min-height:1.4em;margin:8px 0 0;font-size:14px;color:var(--muted)} .note.bad{color:var(--bad)} .note.good{color:var(--good)}
+.hint{margin:4px 0 12px;font-size:14.5px;color:var(--muted);max-width:68ch}
+.tag{font-size:12px;color:var(--muted);border:1px solid var(--line);border-radius:99px;padding:1px 8px}
+.mark{flex:none;display:inline-block;width:30px;height:30px;border-radius:10px;background:linear-gradient(#fff,#fff) center/4px 15px no-repeat,linear-gradient(#fff,#fff) center/15px 4px no-repeat,var(--brand)}
+.eyebrow{margin:0 0 6px;font-size:13px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--brand)}
+button{border-radius:12px}
+input[type=text],input[type=password],input[type=date],input[type=search],input:not([type]),textarea,select{background:var(--field)}
+input:not([type=checkbox]):focus,textarea:focus,select:focus{background:var(--surface)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+#topbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:11px 20px;background:linear-gradient(100deg,var(--nav),var(--nav2));color:#fff;border-bottom:3px solid var(--brand);box-shadow:0 6px 22px rgba(11,49,56,.18);position:sticky;top:0;z-index:5}
+#topbar .brand{display:flex;align-items:center;gap:10px;font:700 19px var(--display);letter-spacing:-.01em;margin-right:auto}
+#topbar .who{font-size:14px;color:rgba(255,255,255,.72);margin-right:6px} #topbar .who strong{color:#fff}
+#topbar button.ghost{color:#fff;border-color:rgba(255,255,255,.3);background:rgba(255,255,255,.06)}
+#topbar button.ghost:hover:not(:disabled){background:rgba(255,255,255,.18);border-color:rgba(255,255,255,.55)}
+#topbar :focus-visible{outline-color:#fff}
+</style>
+<header id="topbar" hidden>
+  <span class="brand"><span class="mark" aria-hidden="true"></span>Minor Ailment Forms</span>
+  <span class="who">Signed in as <strong id="who"></strong></span>
+  <button type="button" class="ghost small" id="btnHome">All conditions</button>
+  <button type="button" class="ghost small" id="btnActivity">Activity</button>
+  <button type="button" class="ghost small" id="btnSetup">Pharmacy setup</button>
+  <button type="button" class="ghost small" id="btnHelp">Help</button>
+  <button type="button" class="ghost small" id="btnUsers" hidden>Users</button>
+  <button type="button" class="ghost small" id="btnOut">Sign out</button>
+</header>
+
+<main>
+
+<style>
+#view-login{max-width:420px;margin:9vh auto 0}
+#view-login .panel{background:var(--surface);border:1px solid var(--line);border-top:5px solid var(--brand);border-radius:22px;padding:32px 30px 26px;display:grid;gap:14px;box-shadow:0 2px 4px rgba(16,40,44,.05),0 24px 60px rgba(11,49,56,.16)}
+#view-login .mark{width:44px;height:44px;border-radius:14px;background-size:5px 22px,22px 5px,auto}
+#view-login h1{font-size:32px;line-height:1.1}
+#view-login label{display:grid;gap:5px;font-size:14px;font-weight:500;color:var(--muted)}
+#view-login button{margin-top:4px;padding:12px 20px}
+</style>
+<section id="view-login">
+  <form class="panel" id="loginForm" autocomplete="off">
+    <span class="mark" aria-hidden="true"></span>
+    <h1>Minor Ailment Forms</h1>
+    <p class="hint" style="margin:0">Sign in to fill in an assessment and prescription form.</p>
+    <label for="loginUser">Username <input id="loginUser" type="text" autocapitalize="off" autocomplete="username"></label>
+    <label for="loginPass">Password <input id="loginPass" type="password" autocomplete="current-password"></label>
+    <button type="submit" id="btnLogin">Sign in</button>
+    <p class="note bad" id="loginErr" role="alert"></p>
+  </form>
+</section>
+
+<style>
+.hero{position:relative;overflow:hidden;display:grid;gap:10px;padding:30px 32px 32px;border-radius:26px;color:#fff;background:radial-gradient(420px 260px at 96% -30%,color-mix(in srgb,var(--brand) 55%,transparent),transparent 70%),radial-gradient(circle at 1px 1px,rgba(255,255,255,.09) 1.2px,transparent 0) 0 0/22px 22px,linear-gradient(120deg,var(--nav) 10%,var(--nav2) 100%);box-shadow:0 18px 44px rgba(11,49,56,.22)}
+.hero::after{content:"";position:absolute;left:0;right:0;bottom:0;height:5px;background:var(--brand)}
+.hero .eyebrow{margin:0;color:rgba(255,255,255,.78)}
+.hero h1{font-size:clamp(28px,4.6vw,40px);line-height:1.08;color:#fff}
+.hero .hint{margin:0;color:rgba(255,255,255,.8)}
+.hero #tileSearch{margin-top:10px;border:0;background:#fff;color:#10282c;box-shadow:0 8px 22px rgba(4,30,34,.28)}
+.hero #tileSearch::placeholder{color:#6b7787}
+.hero #tileSearch:focus{box-shadow:0 0 0 4px rgba(255,255,255,.35),0 8px 22px rgba(4,30,34,.28)}
+#tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:14px;margin-top:22px}
+.ico{display:grid;place-items:center;flex:none;width:62px;height:62px;border-radius:50%;background:linear-gradient(160deg,var(--tint),color-mix(in srgb,var(--tint) 55%,var(--surface)));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 14%,transparent);font-size:30px;line-height:1;color:var(--accent)}
+.ico svg{display:block}
+.tile{position:relative;overflow:hidden;display:grid;justify-items:center;align-content:start;gap:12px;padding:22px 10px 18px;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:20px;font-weight:600;text-align:center;line-height:1.25;box-shadow:0 1px 2px rgba(16,40,44,.04)}
+.tile::after{content:"";position:absolute;left:0;right:0;bottom:0;height:3px;background:var(--brand);transform:scaleX(0);transition:transform .18s}
+.tile:hover:not(:disabled)::after,.tile:focus-visible::after{transform:scaleX(1)}
+.tile:hover:not(:disabled){transform:translateY(-3px);border-color:color-mix(in srgb,var(--accent) 45%,var(--line));box-shadow:var(--shadow)}
+.tile .ico{transition:transform .15s,background .15s}
+.tile:hover .ico{transform:scale(1.08);background:var(--tint)}
+.tile .lbl{font-size:15px}
+.tile.mini{grid-auto-flow:column;justify-content:start;justify-items:start;align-items:center;gap:10px;padding:8px 14px 8px 8px;text-align:left}
+.tile.mini .ico{width:38px;height:38px;border-radius:12px;font-size:20px}
+#tileSearch{width:100%;padding:14px 18px;border-radius:14px;font-size:17px}
+#recents{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px}
+.sec{margin:22px 0 8px;font:600 13px var(--body);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.banner{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-top:14px;padding:12px 16px;border-radius:14px;background:var(--tint);border:1px solid var(--line)}
+.banner>span{flex:1 1 260px}
+.banner.warm{background:color-mix(in srgb,var(--warm) 22%,var(--surface));border-color:color-mix(in srgb,var(--warm) 55%,var(--line))}
+#fuPanel ul,#repList,#staffList{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+#fuPanel li,#repList li{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}
+#verLine{margin-top:34px;padding-top:16px;border-top:1px solid var(--line);font-size:13px;color:var(--muted)}
+.stat{border-top:4px solid var(--accent)!important;box-shadow:0 1px 2px rgba(16,40,44,.04)}
+</style>
+<section id="view-home" hidden>
+  <div class="hero">
+  <p class="eyebrow" id="today"></p>
+  <h1>Which condition is this visit for?</h1>
+  <p class="hint">Search or pick a condition to start an assessment. Patient details are never sent anywhere.</p>
+  <input id="tileSearch" type="search" placeholder="Search conditions, for example pink eye, UTI, heartburn" aria-label="Search conditions" autocomplete="off">
+  </div>
+  <div class="banner" id="newBar" hidden><span><strong>This site has been updated.</strong> There is a quick check before each form, a referral note, a progress bar and more.</span><button type="button" class="small" id="btnNew">See what's new</button><button type="button" class="ghost small" id="btnNewOk">Got it</button></div>
+  <div class="banner warm" id="setupBar" hidden><span><strong>Set up this pharmacy.</strong> Enter the address, phone, fax and pharmacists once, and every form on this device fills them in.</span><button type="button" class="small" id="btnSetupNow">Set up now</button></div>
+  <div class="banner" id="draftBar" hidden></div>
+  <div class="card" id="fuPanel" hidden><h2>Follow-ups to make</h2><ul id="fuList"></ul></div>
+  <div id="recentWrap" hidden><p class="sec">Your most used</p><div id="recents"></div></div>
+  <div id="tiles"></div>
+  <p class="hint" id="noTiles" hidden></p>
+  <p id="verLine"></p>
+</section>
+
+<style>
+#view-form h1{font-size:clamp(28px,4.5vw,36px);line-height:1.1}
+.fhead{display:flex;align-items:center;gap:14px;margin-bottom:6px}
+.fhead .ico{width:58px;height:58px;font-size:28px;background:var(--surface);border:1px solid var(--line);box-shadow:var(--shadow)}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:22px;margin-top:16px;display:grid;gap:10px;box-shadow:0 1px 2px rgba(16,40,44,.04)}
+.card>h2{margin:-22px -22px 6px;padding:13px 22px;font-size:17.5px;line-height:1.25;letter-spacing:0;color:var(--nav);background:linear-gradient(90deg,var(--tint),color-mix(in srgb,var(--tint) 35%,var(--surface)));border-bottom:1px solid var(--line);border-radius:17px 17px 0 0;box-shadow:inset 4px 0 0 var(--brand)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .card>h2{color:var(--ink)}} :root[data-theme="dark"] .card>h2{color:var(--ink)} .card h2 em,.card h3 em{font:italic 400 14px var(--body);color:var(--muted);letter-spacing:0}
+.card h3{margin:8px 0 0;font:600 15px var(--body);padding-top:12px;border-top:1px solid var(--line)}
+.card h3.band{background:var(--tint);padding:7px 12px;border-radius:10px;border-top:0}
+.card h3 .all{margin-left:12px;vertical-align:middle} .card h4{margin:0 0 4px;font:600 14px var(--body);color:var(--accent)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px 12px}
+.fld{display:grid;gap:4px;font-size:14px;color:var(--muted);align-content:start;min-width:0} .fld.wide{grid-column:1/-1}
+.fld input,.fld textarea{color:var(--ink);font-size:16px}
+.row,.q{display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px} .row{min-width:0;max-width:100%} .fld .row>input{flex:1 1 100%;min-width:0;max-width:100%} .row .fld{flex:1 1 200px} .row>input{flex:1 1 140px;width:auto}
+.q .ql{flex:1 1 220px} .q .ql.strong{font-weight:600} .q.lvl1{margin-left:28px} .q .fld{flex:1 1 150px} .q .chk{flex:none} .q>input{flex:1 1 200px;width:auto}
+.chk{display:flex;align-items:flex-start;gap:10px;padding:6px 8px;margin:0 -8px;border-radius:10px;line-height:1.35;transition:background .12s}
+.chk:hover{background:color-mix(in srgb,var(--tint) 55%,transparent)}
+.chk:has(input[type=checkbox]:checked){background:var(--tint)}
+.chk label{cursor:pointer;flex:1 1 auto} .q .chk label{flex:none}
+.chk input[type=checkbox]{flex:none;width:20px;height:20px;margin:1px 0 0;accent-color:var(--accent);cursor:pointer}
+.chk.lvl1,.plain.lvl1{margin-left:20px} .chk.lvl2,.plain.lvl2{margin-left:48px}
+.chk:has(.inl){align-items:center}
+.plain{margin:2px 0} .plain.strong{font-weight:600}
+.inl{display:flex;flex-wrap:wrap;align-items:center;gap:6px} .inl .blank{width:84px;padding:5px 8px} .inl .blank.fill{flex:1 1 180px;width:auto} .inl .blank.date{width:170px}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px 20px}
+.meds{display:grid;gap:12px}
+.med{display:grid;grid-template-columns:auto 2fr 1fr 1fr;gap:8px 10px;align-items:start;padding-top:12px;border-top:1px solid var(--line)}
+.med .num{display:grid;place-items:center;width:28px;height:28px;margin-top:24px;border-radius:50%;background:var(--tint);color:var(--accent);font:700 14px var(--display)}
+.med .wide{grid-column:2/-1}
+@media (max-width:560px){.med{grid-template-columns:auto 1fr}.med .fld{grid-column:2}}
+.age{font-size:13px;color:var(--muted);min-height:1.2em} .age.bad{color:var(--bad);font-weight:600}
+.stack{display:grid;gap:10px}
+.chip.solo{border-radius:99px}
+#preNote{background:var(--tint);border-radius:12px;padding:8px 12px}
+.more{display:grid;gap:10px;justify-items:start} .more>.stack{width:100%}
+.morebtn{border-style:dashed;font-weight:500} .foldbtn{margin-top:16px;display:block}
+.modebar{margin:14px 0 0}
+.duo{display:grid;gap:16px;margin-top:16px;grid-template-columns:minmax(0,1fr)} .duo>.card{margin-top:0;align-content:start}
+@media (min-width:1080px){main:has(#view-form:not([hidden])){max-width:1180px} #actions .in{max-width:1160px} .duo{grid-template-columns:repeat(2,minmax(0,1fr))}} .chip.seg:first-child{border-radius:99px 0 0 99px} .chip.seg:last-child{border-radius:0 99px 99px 0;border-left:0} .chip.seg{padding:8px 16px;font-weight:600}
+.chips{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.chips .cl{font-size:14px;color:var(--muted)}
+.chipset{display:inline-flex}
+.chip{background:var(--tint);color:var(--ink);border-color:var(--line);padding:6px 12px;font-size:14px;font-weight:500;border-radius:99px 0 0 99px}
+.chip.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.chip.x{border-radius:0 99px 99px 0;border-left:0;padding:6px 10px;color:var(--muted)}
+a.lk{color:var(--accent);font-size:14px}
+#actions{position:fixed;left:50%;transform:translateX(-50%);bottom:14px;width:min(1180px,calc(100% - 24px));background:color-mix(in srgb,var(--surface) 92%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:20px;box-shadow:0 2px 6px rgba(16,40,44,.08),0 18px 50px rgba(11,49,56,.2);padding:12px 18px;z-index:5}
+#btnDownload{padding:12px 26px;box-shadow:0 4px 14px color-mix(in srgb,var(--accent) 28%,transparent)}
+#actions .in{max-width:860px;margin:0 auto;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
+#actions .note{margin:0;flex:1 1 200px}
+#actions .in.prog{margin-bottom:8px;font-size:14px;color:var(--muted)}
+.pbar{flex:0 0 120px;height:8px;border-radius:99px;background:var(--line);overflow:hidden} .pbar i{display:block;height:100%;width:0;background:var(--accent);border-radius:99px;transition:width .2s}
+#progMiss{display:flex;flex-wrap:wrap;gap:6px;flex:1 1 200px} .chip.miss{padding:3px 10px;font-size:13px;background:color-mix(in srgb,var(--warm) 22%,var(--surface));border-color:color-mix(in srgb,var(--warm) 55%,var(--line))}
+.chip.seg:not(:first-child):not(:last-child){border-radius:0;border-left:0}
+.chk.rf{border-left:4px solid var(--warm);padding-left:10px;margin-left:-8px;background:color-mix(in srgb,var(--warm) 10%,transparent)}
+.chk.rf.lvl1{margin-left:20px}
+.warn{margin:0;padding:10px 14px;border-radius:12px;font-weight:600;color:var(--bad);background:color-mix(in srgb,var(--bad) 10%,var(--surface));border:1px solid color-mix(in srgb,var(--bad) 45%,var(--line))}
+.dose{margin:0;font-size:14px;color:var(--accent);font-weight:500}
+#reportBox{max-width:860px;margin:10px auto 0;display:grid;gap:8px}
+#checkCard .row{margin-top:6px}
+</style>
+<section id="view-form" hidden>
+  <div class="fhead"><span class="ico" id="formIco" aria-hidden="true"></span><h1 id="formTitle"></h1></div>
+  <p class="hint" id="formSub"></p>
+  <div id="formBody"></div>
+  <div id="actions">
+    <div class="in prog"><span class="pbar" aria-hidden="true"><i id="progFill"></i></span><span id="progText" role="status"></span><span id="progMiss"></span></div>
+    <div class="in">
+      <button type="button" id="btnDownload">Download PDF</button>
+      <button type="button" class="ghost" id="btnClear">Start over</button>
+      <span id="clearAsk" hidden>Clear this form? <button type="button" class="small" id="btnClearYes">Yes, clear it</button> <button type="button" class="ghost small" id="btnClearNo">Keep it</button></span>
+      <button type="button" class="ghost small" id="btnReport">Report a problem</button>
+      <p class="note" id="formNote" role="status"></p>
+    </div>
+    <div id="reportBox" hidden>
+      <label class="fld" for="reportText"><span>What is wrong with this form? Do not include patient details.</span><textarea id="reportText" rows="2"></textarea></label>
+      <div class="row"><button type="button" class="small" id="btnReportSave">Save report</button><button type="button" class="ghost small" id="btnReportNo">Cancel</button></div>
+    </div>
+  </div>
+</section>
+
+<style>
+#view-users h1{font-size:32px}
+#userList{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+#userList li{display:flex;align-items:center;gap:10px;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line)}
+</style>
+<section id="view-users" hidden>
+  <h1>Users</h1>
+  <p class="hint">Only the costco sign-in sees this screen. Accounts made here can sign in and fill forms but cannot add or remove users.</p>
+  <div class="card">
+    <h2>Accounts</h2>
+    <ul id="userList"></ul>
+  </div>
+  <form class="card" id="userForm" autocomplete="off">
+    <h2>Add a user</h2>
+    <div class="grid">
+      <label class="fld" for="newUser"><span>Username</span><input id="newUser" type="text" autocapitalize="off"></label>
+      <label class="fld" for="newPass"><span>Password</span><input id="newPass" type="text" autocapitalize="off"></label>
+    </div>
+    <p class="hint" style="margin:0">Pick a password the person does not use anywhere else. This sign-in keeps casual visitors out; it is not strong security.</p>
+    <div><button type="submit">Add user</button></div>
+  </form>
+  <p class="note" id="usersNote" role="status"></p>
+</section>
+
+<style>
+#view-setup h1,#view-activity h1,#view-help h1{font-size:32px}
+#staffList li{display:grid;grid-template-columns:2fr 1fr auto;gap:8px;align-items:center}
+@media (max-width:520px){#staffList li{grid-template-columns:1fr}}
+</style>
+<section id="view-setup" hidden>
+  <h1>Pharmacy setup</h1>
+  <p class="hint">Enter this pharmacy's details once. They are kept on this device and fill in every new form, the doctor letter, the referral note and the patient sheet. Each computer or tablet at the pharmacy needs this done once.</p>
+  <form id="setupForm" autocomplete="off">
+    <div class="card">
+      <h2>This pharmacy</h2>
+      <div class="grid">
+        <label class="fld" for="siteName"><span>Pharmacy name and number (printed at the top of every letter and patient sheet)</span><input id="siteName" type="text"></label>
+        <label class="fld" for="sitePhone"><span>Phone no.</span><input id="sitePhone" type="text" inputmode="tel"></label>
+        <label class="fld" for="siteFax"><span>Fax no.</span><input id="siteFax" type="text" inputmode="tel"></label>
+        <label class="fld wide" for="siteAddress"><span>Address</span><input id="siteAddress" type="text"></label>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Pharmacists</h2>
+      <p class="hint" style="margin:0">These names appear in the Pharmacist list on each form, and picking one fills in the OCP number.</p>
+      <ul id="staffList"></ul>
+      <div><button type="button" class="ghost small" id="btnStaffAdd">Add a pharmacist</button></div>
+    </div>
+    <div style="margin-top:16px"><button type="submit">Save setup</button></div>
+    <p class="note" id="setupNote" role="status"></p>
+  </form>
+</section>
+
+<style>
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:16px}
+.stat{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:16px 18px;display:grid;gap:2px}
+.stat strong{font:700 34px/1 var(--display);font-variant-numeric:tabular-nums} .stat span{color:var(--muted);font-size:14px}
+.brow{display:grid;grid-template-columns:minmax(120px,1.4fr) 2fr 36px;gap:10px;align-items:center;font-size:15px}
+.brow .bar{height:10px;border-radius:99px;background:var(--tint);overflow:hidden} .brow .bar i{display:block;height:100%;background:var(--accent);border-radius:99px}
+.brow .bn{text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
+</style>
+<section id="view-activity" hidden>
+  <h1>Activity</h1>
+  <p class="hint">Counts of the forms downloaded on this device: the date, condition, outcome and pharmacist. No patient details are recorded. Counts from other computers are not included, so copy each device's list to add them up.</p>
+  <div id="actBody"></div>
+  <div class="row" style="margin-top:16px">
+    <button type="button" class="ghost small" id="btnCsv">Copy the list as CSV</button>
+    <button type="button" class="ghost small" id="btnLogClear">Clear the counts</button>
+    <span id="logAsk" hidden>Clear every count on this device? <button type="button" class="small" id="btnLogYes">Yes, clear them</button> <button type="button" class="ghost small" id="btnLogNo">Keep them</button></span>
+  </div>
+  <div class="card" id="repCard" hidden>
+    <h2>Problems reported with forms</h2>
+    <ul id="repList"></ul>
+    <div><button type="button" class="ghost small" id="btnRepCopy">Copy all reports</button></div>
+  </div>
+</section>
+
+<style>
+#view-help ol,#view-help ul{margin:0;padding-left:22px;display:grid;gap:6px;max-width:70ch}
+</style>
+<section id="view-help" hidden>
+  <h1>Quick guide</h1>
+  <div class="card">
+    <h2>One assessment, start to finish</h2>
+    <ol>
+      <li>Search for the condition or tap its tile.</li>
+      <li>Quick check: enter the date of birth and tick the criteria. Red flag lines are marked and always need their own tick. Then choose qualifies or does not qualify; a patient who does not qualify goes to a referral.</li>
+      <li>Fill in the patient and their doctor. A doctor you have used before fills in when you type the last name.</li>
+      <li>Answer the allergy question, then tick the treatment. The medication order fills itself, and a possible allergy clash is flagged. If you are not prescribing, tick refer or recommend in the care plan.</li>
+      <li>Watch the bar at the bottom. It lists what is still missing; tap an item to jump to it.</li>
+      <li>Download the PDF, print it, sign it, and fax the doctor letter.</li>
+    </ol>
+  </div>
+  <div class="card">
+    <h2>What prints for each outcome</h2>
+    <ul>
+      <li><strong>Prescribed:</strong> the form, a doctor notification letter and a patient sheet.</li>
+      <li><strong>Self-care only:</strong> the form with the reason no prescription was issued, and a patient sheet with non-prescription options.</li>
+      <li><strong>Referred:</strong> the form, a referral note for the patient to take with them, and a patient sheet.</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h2>What is kept, and where</h2>
+    <ul>
+      <li>Patient details are never sent anywhere and are not saved. An unfinished form is held in the open tab for up to an hour, then cleared. Closing the tab or signing out clears it at once.</li>
+      <li>This device keeps the pharmacy setup, each pharmacist's own details, saved doctors and usual prescriptions.</li>
+      <li>The Activity screen counts downloads by date, condition, outcome and pharmacist, with no patient details.</li>
+      <li>A follow-up reminder is kept only if you tick it, and holds a date, the condition and the initials you type.</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h2>What this tool does not do</h2>
+    <ul>
+      <li>It does not check drug interactions. The allergy flag compares the allergy box with the drug names on the order and can miss a clash, so your own check still comes first.</li>
+      <li>It works out a dose by weight only where the form's own directions give one in mg/kg.</li>
+      <li>The pharmacist remains responsible for the assessment, the prescription and the notification.</li>
+    </ul>
+  </div>
+  <div class="card" id="whatsNew">
+    <h2 id="helpVer">What's new</h2>
+    <ul id="newList"></ul>
+  </div>
+</section>
+
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+<script src="forms.js"></script>
+<script src="pdfgen.js"></script>
+<script src="handouts.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
