@@ -645,12 +645,18 @@
     return (n.getFullYear() - m[1]) * 12 + (n.getMonth() + 1 - m[2]) - (n.getDate() < +m[3] ? 1 : 0);
   }
   var AGE_RE = /^(?:patient is\s+)?(?:age\s+)?>\s*(\d+)\s*(year|month)s?(?:\s+(?:old|of age))?$/i;
+  var AGE_ANY = /^(?:patient is\s+)?(?:age\s+)?(?:>|over)\s*(\d+)(?:\s*(year|month)s?)?/i;
+  function ageFail() {                              // the date of birth is under a minimum age the form sets
+    var mo = ageMonths(trim(values.patient_dob));
+    return mo != null && ageCriteria().some(function (c) { return mo <= c.months; });
+  }
   function ageCriteria() {
     var out = [], sub = "";
     tile.blocks.forEach(function (b) {
       if (b.k === "sub" || b.k === "bar") { sub = b.t; return; }
-      var m = b.k === "item" && b.n && /criteria/i.test(sub) ? AGE_RE.exec(trim(b.t)) : null;
-      if (m) out.push({ n: b.n, months: m[1] * (/year/i.test(m[2]) ? 12 : 1), t: trim(b.t) });
+      // a minimum age at the start of a criterion, alone ("> 2 years of age") or with more after it ("Age > 12, not pregnant or breastfeeding")
+      var m = b.k === "item" && b.n && /criteria/i.test(sub) ? AGE_ANY.exec(trim(b.t)) : null;
+      if (m) out.push({ n: b.n, months: m[1] * (/month/i.test(m[2] || "") ? 1 : 12), t: trim(b.t), pure: /^\s*(?:yo|y\.o\.|old|of age)?\s*$/i.test(trim(b.t).slice(m[0].length)) });
     });
     return out;
   }
@@ -658,12 +664,17 @@
     var mo = ageMonths(trim(values.patient_dob));
     if (mo != null && mo < 144 && !values.__wt_shown) { values.__wt_shown = true; values.__open_pt = true; openMore("pt", true); }
     ageCriteria().forEach(function (c) {
-      var w = $("agew_" + c.n); if (!w) return;
-      if (mo == null) { w.textContent = ""; return; }
+      var el = $("f_" + c.n), w = $("agew_" + c.n), box;
+      if (!w && (box = wrapOf(c.n, ".chk"))) { w = h("span", { class: "age", id: "agew_" + c.n }); box.appendChild(w); }
+      if (mo == null) { if (el) el.disabled = false; if (w) w.textContent = ""; return; }
       var ok = mo > c.months;                       // the form's wording: older than
-      if (ok && !values[c.n]) { setField(c.n, true); values["__agea_" + c.n] = true; }
-      if (!ok && values[c.n] && values["__agea_" + c.n]) { setField(c.n, false); values["__agea_" + c.n] = false; }
-      w.textContent = ok ? "" : ageText(values.patient_dob).replace(/^Age /, "Patient is ") + ": does not meet this";
+      // an age-only line is ticked for you; one with more in it (pregnancy, symptoms) still needs your tick
+      if (ok && c.pure && !values[c.n]) { setField(c.n, true); values["__agea_" + c.n] = true; }
+      // under the age: the line cannot be ticked, by hand or by Tick all
+      if (!ok && values[c.n]) { setField(c.n, false); values["__agea_" + c.n] = false; }
+      if (el) el.disabled = !ok;
+      if (!w) return;
+      w.textContent = ok ? "" : ageText(values.patient_dob).replace(/^Age /, "Patient is ") + ": under the age limit, so this cannot be ticked";
       w.className = "age" + (ok ? "" : " bad");
     });
     syncAll();
@@ -753,7 +764,7 @@
   }
   function critOk() {
     var c = crit(), n = c.items.filter(function (it) { return values[it.n]; }).length;
-    return (c.all ? n === c.items.length : (n > 0 || !c.items.length)) && !!values.elig_no_red_flags;
+    return (c.all ? n === c.items.length : (n > 0 || !c.items.length)) && !!values.elig_no_red_flags && !ageFail();
   }
   function markRf(root) {
     Array.prototype.forEach.call(root.querySelectorAll(".chk"), function (c) { if (RF.test(c.textContent)) c.classList.add("rf"); });
@@ -762,7 +773,7 @@
     var go = $("checkGo"), st = $("checkStatus"); if (!go) return;
     var c = crit(), n = c.items.filter(function (it) { return values[it.n]; }).length, ok = critOk();
     go.disabled = !ok;
-    st.textContent = ok ? "Qualifies. Continue to the form." : c.all ? n + " of " + c.items.length + " criteria confirmed" + (values.elig_no_red_flags ? "." : ", and the red flag line is not ticked yet.")
+    st.textContent = ok ? "Qualifies. Continue to the form." : ageFail() ? ageText(values.patient_dob).replace(/^Age /, "Patient is ") + ", which is under the age limit for prescribing for this condition. Choose Does not qualify to refer." : c.all ? n + " of " + c.items.length + " criteria confirmed" + (values.elig_no_red_flags ? "." : ", and the red flag line is not ticked yet.")
                         : (n ? "" : "Tick the criteria that apply. ") + (values.elig_no_red_flags ? "" : "The red flag line is not ticked yet.");
     st.className = "note" + (ok ? " good" : "");
   }
@@ -1098,7 +1109,7 @@
           all.addEventListener("click", function () {
             var on = !names.every(function (n) { return values[n]; });
             names.forEach(function (n) { setField(n, on); });
-            syncAll(); autoNotes(); if (values.__stage === "check") updCheck(); saveDraft();
+            applyAge(); autoNotes(); if (values.__stage === "check") updCheck(); saveDraft();
           });
           h3.appendChild(all);
         }
@@ -1178,7 +1189,7 @@
       input("patient_phone", "Phone no.", { mode: "tel" }),
       h("div", { class: "fld" }, h("span", { text: "Gender" }), row(check("gender_M", "M"), check("gender_F", "F"), input("gender_other", null, { aria: "Other gender", ph: "Other" }))),
       input("patient_height", "Height"), input("patient_weight", "Weight")))));
-    setTimeout(function () { updAge(); updHcn(); }, 0);
+    setTimeout(function () { updAge(); updHcn(); applyAge(); updProgress(); }, 0);
     var forget = h("button", { type: "button", class: "ghost small", id: "btnForget", text: "Forget my saved name and OCP number", hidden: !profile });
     forget.addEventListener("click", function () {
       store("localStorage", profKey(), null); profile = null; setField("__remember", false); renderChips();
