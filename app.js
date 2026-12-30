@@ -1607,7 +1607,10 @@
   // ---------------------------------------------------------------- user management (administrator only)
   function usersNote(msg, bad) { var n = $("usersNote"); n.textContent = msg; n.className = "note" + (bad ? " bad" : msg ? " good" : ""); }
   var SITE_URL = "https://pharmacy1261.github.io/minor-ailment-forms/";
-  function linkFor(code) { return (/^https?:$/.test(location.protocol) ? location.origin + location.pathname : SITE_URL) + "#acct=" + code; }
+  function linkFor(code) {                    // links always open the public site, wherever this copy of the page is running
+    var here = /^https?:$/.test(location.protocol) && /(\.github\.io|^localhost|^127\.0\.0\.1)$/.test(location.hostname);
+    return (here ? location.origin + location.pathname : SITE_URL) + "#acct=" + code;
+  }
   function inviteFor(a) {
     return "You have access to Minor Ailment Forms for " + (trim(a.ph.name) || "your pharmacy") + (a.exp ? " until " + fullDate(a.exp) : "") + ".\n\n" +
       "1. Open this link once on each computer or tablet you will use at the pharmacy:\n" + linkFor(a.code) + "\n\n" +
