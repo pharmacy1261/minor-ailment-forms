@@ -68,6 +68,10 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{background:var(--su
 
 <style>
 #view-login{max-width:420px;margin:9vh auto 0}
+#view-login .first{font-size:14px;color:var(--muted)}
+#view-login .first summary{cursor:pointer}
+#view-login .first .row{display:flex;gap:8px}
+#view-login .first .row input{flex:1 1 auto;min-width:0}
 #view-login .panel{background:var(--surface);border:1px solid var(--line);border-top:5px solid var(--brand);border-radius:22px;padding:32px 30px 26px;display:grid;gap:14px;box-shadow:0 2px 4px rgba(16,40,44,.05),0 24px 60px rgba(11,49,56,.16)}
 #view-login .mark{width:44px;height:44px;border-radius:14px;background-size:5px 22px,22px 5px,auto}
 #view-login h1{font-size:32px;line-height:1.1}
@@ -82,7 +86,13 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{background:var(--su
     <label for="loginUser">Username <input id="loginUser" type="text" autocapitalize="off" autocomplete="username"></label>
     <label for="loginPass">Password <input id="loginPass" type="password" autocomplete="current-password"></label>
     <button type="submit" id="btnLogin">Sign in</button>
+    <p class="note good" id="loginOk" role="status"></p>
     <p class="note bad" id="loginErr" role="alert"></p>
+    <details class="first">
+      <summary>First time on this device?</summary>
+      <p class="hint" style="margin:8px 0">Open the access link you were sent, or paste it here. After that you only need your username and password.</p>
+      <div class="row"><input id="accCode" type="text" autocapitalize="off" autocomplete="off" aria-label="Access link" placeholder="Paste your access link"><button type="button" class="ghost small" id="btnAccCode">Add</button></div>
+    </details>
   </form>
 </section>
 
@@ -126,6 +136,7 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{background:var(--su
   <input id="tileSearch" type="search" placeholder="Search conditions, for example pink eye, UTI, heartburn" aria-label="Search conditions" autocomplete="off">
   </div>
   <div class="banner" id="newBar" hidden><span><strong>This site has been updated.</strong> There is a quick check before each form, a referral note, a progress bar and more.</span><button type="button" class="small" id="btnNew">See what's new</button><button type="button" class="ghost small" id="btnNewOk">Got it</button></div>
+  <div class="banner" id="trialBar" hidden><span></span></div>
   <div class="banner warm" id="setupBar" hidden><span><strong>Set up this pharmacy.</strong> Enter the address, phone, fax and pharmacists once, and every form on this device fills them in.</span><button type="button" class="small" id="btnSetupNow">Set up now</button></div>
   <div class="banner" id="draftBar" hidden></div>
   <div class="card" id="fuPanel" hidden><h2>Follow-ups to make</h2><ul id="fuList"></ul></div>
@@ -219,25 +230,56 @@ a.lk{color:var(--accent);font-size:14px}
 <style>
 #view-users h1{font-size:32px}
 #userList{list-style:none;margin:0;padding:0;display:grid;gap:8px}
-#userList li{display:flex;align-items:center;gap:10px;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line)}
+#userList li{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--line)}
+#userList .acc{display:grid;gap:2px;min-width:0}
+#userList .acc small{color:var(--muted);font-size:13px}
+#view-users .acts{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+#view-users .tag.off{color:var(--bad);border-color:var(--bad)}
+#view-users h3{margin:6px 0 0;font-size:16px}
+#view-users .kind{border:0;margin:0;padding:0;display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px}
+#view-users .kind legend{padding:0;margin-bottom:6px;font-size:14px;color:var(--muted)}
+#view-users .kind label{display:inline-flex;align-items:center;gap:6px}
+#view-users #newDays{width:74px;padding:6px 8px;border:1px solid var(--line);border-radius:10px;font-size:16px}
+#accLink{font-size:13px;color:var(--muted)}
 </style>
 <section id="view-users" hidden>
   <h1>Users</h1>
-  <p class="hint">Only the costco sign-in sees this screen. Accounts made here can sign in and fill forms but cannot add or remove users.</p>
-  <div class="card">
-    <h2>Accounts</h2>
-    <ul id="userList"></ul>
-  </div>
+  <p class="hint">Only the costco sign-in sees this screen. Accounts made here can sign in and fill forms. They cannot create accounts, and they cannot change the pharmacy their forms are printed for.</p>
   <form class="card" id="userForm" autocomplete="off">
-    <h2>Add a user</h2>
+    <h2>Create an account</h2>
     <div class="grid">
       <label class="fld" for="newUser"><span>Username</span><input id="newUser" type="text" autocapitalize="off"></label>
       <label class="fld" for="newPass"><span>Password</span><input id="newPass" type="text" autocapitalize="off"></label>
     </div>
-    <p class="hint" style="margin:0">Pick a password the person does not use anywhere else. This sign-in keeps casual visitors out; it is not strong security.</p>
-    <div><button type="submit">Add user</button></div>
+    <fieldset class="kind">
+      <legend>How long it lasts</legend>
+      <label><input type="radio" name="accType" id="typeTemp" checked> Temporary</label>
+      <label><input type="radio" name="accType" id="typePerm"> Permanent</label>
+      <label id="daysFld">for <input id="newDays" type="number" min="1" max="90" value="7" inputmode="numeric" aria-label="Number of days"> days</label>
+    </fieldset>
+    <h3>Pharmacy this account is for</h3>
+    <p class="hint" style="margin:0">These details are fixed into the account and printed on every page it produces. The account cannot edit them.</p>
+    <div class="grid">
+      <label class="fld" for="accPhName"><span>Pharmacy name and number</span><input id="accPhName" type="text"></label>
+      <label class="fld" for="accPhPhone"><span>Phone no.</span><input id="accPhPhone" type="text" inputmode="tel"></label>
+      <label class="fld" for="accPhFax"><span>Fax no.</span><input id="accPhFax" type="text" inputmode="tel"></label>
+      <label class="fld wide" for="accPhAddress"><span>Address</span><input id="accPhAddress" type="text"></label>
+    </div>
+    <div class="acts"><button type="submit">Create account</button><button type="button" class="ghost small" id="btnAccMine">Use my pharmacy's details</button></div>
+    <p class="note" id="usersNote" role="status"></p>
   </form>
-  <p class="note" id="usersNote" role="status"></p>
+  <div class="card" id="issuedCard" hidden>
+    <h2>Access link</h2>
+    <p id="issuedSum" style="margin:0;font-weight:600"></p>
+    <input id="accLink" type="text" readonly aria-label="Access link" onfocus="this.select()">
+    <div class="acts"><button type="button" class="small" id="btnCopyInvite">Copy invitation</button><button type="button" class="ghost small" id="btnCopyLink">Copy link only</button></div>
+    <p class="hint" style="margin:0">The person opens the link once on each device, then signs in with the username and password. Send the password separately from the link. The invitation is a ready-made message with the link and the steps, without the password.</p>
+  </div>
+  <div class="card">
+    <h2>Accounts</h2>
+    <ul id="userList"></ul>
+    <p class="hint" style="margin:0">This list is kept on this device. A temporary account stops working on its end date by itself. Removing an account here takes it off this list and this device; it does not reach a device that has already opened the link.</p>
+  </div>
 </section>
 
 <style>
@@ -247,7 +289,8 @@ a.lk{color:var(--accent);font-size:14px}
 </style>
 <section id="view-setup" hidden>
   <h1>Pharmacy setup</h1>
-  <p class="hint">Enter this pharmacy's details once. They are kept on this device and fill in every new form, the doctor letter, the referral note and the patient sheet. Each computer or tablet at the pharmacy needs this done once.</p>
+  <p class="hint" id="setupLock" hidden>This sign-in is for the pharmacy below. Its name, address, phone and fax were set by the administrator and are printed on every page; ask the administrator if any of them need to change. The pharmacist list is yours to edit.</p>
+  <p class="hint" id="setupHint">Enter this pharmacy's details once. They are kept on this device and fill in every new form, the doctor letter, the referral note and the patient sheet. Each computer or tablet at the pharmacy needs this done once.</p>
   <form id="setupForm" autocomplete="off">
     <div class="card">
       <h2>This pharmacy</h2>
@@ -322,6 +365,7 @@ a.lk{color:var(--accent);font-size:14px}
     <ul>
       <li>Patient details are never sent anywhere and are not saved. An unfinished form is held in the open tab for up to an hour, then cleared. Closing the tab or signing out clears it at once.</li>
       <li>This device keeps the pharmacy setup, each pharmacist's own details, saved doctors and usual prescriptions.</li>
+      <li>A sign-in created by the administrator is kept on the device that opened its access link. It holds the username, a scrambled form of the password, the end date and the pharmacy's details, and nothing about patients.</li>
       <li>The Activity screen counts downloads by date, condition, outcome and pharmacist, with no patient details.</li>
       <li>A follow-up reminder is kept only if you tick it, and holds a date, the condition and the initials you type.</li>
     </ul>
@@ -343,9 +387,10 @@ a.lk{color:var(--accent);font-size:14px}
 </main>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
-<script src="forms.js"></script>
-<script src="pdfgen.js"></script>
-<script src="handouts.js"></script>
-<script src="app.js"></script>
+<script src="revoked.js?v=2.1"></script>
+<script src="forms.js?v=2.1"></script>
+<script src="pdfgen.js?v=2.1"></script>
+<script src="handouts.js?v=2.1"></script>
+<script src="app.js?v=2.1"></script>
 </body>
 </html>

@@ -6,11 +6,13 @@ async function buildPdf(PDFLib, FORMS, tile, values, opts) {
   doc.setTitle((tile.doc || "ON Minor Ailment Assessment and Prescription") + " - " + tile.title);
   const fonts = [await doc.embedFont(StandardFonts.Helvetica), await doc.embedFont(StandardFonts.HelveticaBold),
                  await doc.embedFont(StandardFonts.HelveticaOblique), await doc.embedFont(StandardFonts.TimesRomanBold)];
-  const FILL = 3, INK = 0;      // what the pharmacist filled in: a bold serif face in black, so it stands apart from the form's own print
+  const FILL = 1;               // what the pharmacist filled in: bold, in ink blue, so it stands apart from the form's own print
   const sym = await doc.embedFont(StandardFonts.Symbol);
   const ok = new Set(fonts[0].getCharacterSet());
   const SYM = "≥≤→";
   const COL = [rgb(0, 0, 0), rgb(0.3, 0.3, 0.3), rgb(0.91, 0.91, 0.91), rgb(0.04, 0.27, 0.30), rgb(0.94, 0.40, 0.25), rgb(0.88, 0.94, 0.94)];
+  const TEAL = COL[3], ACCENT = COL[4], TINT = COL[5], WHITE = rgb(1, 1, 1);
+  const RULE = rgb(0.40, 0.50, 0.52), INKC = rgb(0.05, 0.12, 0.40);   // box outlines; the colour of filled-in answers
   const clean = s => Array.from(String(s)).map(ch => ok.has(ch.codePointAt(0)) ? ch : (/\s/.test(ch) ? " " : "?")).join("");
   const wOf = (t, size, fi) => { let w = 0; for (const ch of String(t)) w += fonts[fi || 0].widthOfTextAtSize(ch, size); return w; };   // per glyph, as the text is drawn (no kerning)
 
@@ -19,13 +21,13 @@ async function buildPdf(PDFLib, FORMS, tile, values, opts) {
     const flush = () => {
       if (!cur) return;
       const t = clean(cur);
-      page.drawText(t, { x, y, size, font: fonts[fi], color: COL[col] });
+      page.drawText(t, { x, y, size, font: fonts[fi], color: typeof col === "number" ? COL[col] : col });
       x += wOf(t, size, fi); cur = "";
     };
     for (const ch of text) {
       if (SYM.includes(ch)) {
         flush();
-        page.drawText(ch, { x, y, size, font: sym, color: COL[col] });
+        page.drawText(ch, { x, y, size, font: sym, color: typeof col === "number" ? COL[col] : col });
         x += sym.widthOfTextAtSize(ch, size);
       } else cur += ch;
     }
@@ -54,7 +56,7 @@ async function buildPdf(PDFLib, FORMS, tile, values, opts) {
   function drawField(page, op) {
     const [, name, x, y, w, h, multi, fs, ul] = op;
     const val = values[name] == null ? "" : String(values[name]).trim().replace(/\u2265/g, ">=").replace(/\u2264/g, "<=").replace(/\u2192/g, "->");
-    if (ul) page.drawLine({ start: { x, y: y + 0.5 }, end: { x: x + w, y: y + 0.5 }, thickness: 0.3, color: COL[1] });
+    if (ul) page.drawLine({ start: { x, y: y + 0.5 }, end: { x: x + w, y: y + 0.5 }, thickness: 0.4, color: RULE });
     if (!val) return;
     if (multi) {
       let size = fs, lines;
@@ -65,36 +67,75 @@ async function buildPdf(PDFLib, FORMS, tile, values, opts) {
       }
       const max = Math.max(1, Math.floor((h - 2) / (size * 1.18)));
       if (lines.length > max) { lines = lines.slice(0, max); lines[max - 1] = lines[max - 1].replace(/.{0,3}$/, "…"); }
-      lines.forEach((ln, i) => page.drawText(ln, { x: x + 2.5, y: y + h - 1.5 - size * (0.85 + 1.18 * i), size, font: fonts[FILL], color: COL[INK] }));
+      lines.forEach((ln, i) => page.drawText(ln, { x: x + 2.5, y: y + h - 1.5 - size * (0.85 + 1.18 * i), size, font: fonts[FILL], color: INKC }));
     } else {
       let t = clean(val), size = fs;
       while (size > 5 && wOf(t, size, FILL) > w - 4) size -= 0.25;
       while (t.length > 1 && wOf(t, size, FILL) > w - 4) t = t.slice(0, -2) + "…";
-      page.drawText(t, { x: x + 2, y: y + (h - size * 0.72) / 2, size, font: fonts[FILL], color: COL[INK] });
+      page.drawText(t, { x: x + 2, y: y + (h - size * 0.72) / 2, size, font: fonts[FILL], color: INKC });
     }
   }
   function drawCheck(page, op) {
     const [, name, x, y, s] = op;
-    page.drawRectangle({ x, y, width: s, height: s, borderWidth: 0.75, borderColor: COL[0] });
-    if (!values[name]) return;
+    const on = !!values[name];               // a ticked box is filled in, so it reads at a glance and survives a photocopy
+    page.drawRectangle({ x, y, width: s, height: s, borderWidth: 0.75, borderColor: on ? INKC : RULE, color: on ? INKC : WHITE });
+    if (!on) return;
     const p = (a, b) => ({ x: x + s * a, y: y + s * b });
-    page.drawLine({ start: p(0.2, 0.52), end: p(0.42, 0.26), thickness: 1.5, color: COL[INK] });
-    page.drawLine({ start: p(0.42, 0.26), end: p(0.82, 0.8), thickness: 1.5, color: COL[INK] });
+    page.drawLine({ start: p(0.22, 0.52), end: p(0.43, 0.29), thickness: 1.3, color: WHITE });
+    page.drawLine({ start: p(0.43, 0.29), end: p(0.8, 0.76), thickness: 1.3, color: WHITE });
+  }
+  // the pharmacy these forms were issued to: named at the head of the form pages and at the foot of every page
+  const phv = k => (values[k] == null ? "" : String(values[k]).trim());
+  const PH = { name: phv("__ph_name"), address: phv("__ph_address"), phone: phv("__ph_phone"), fax: phv("__ph_fax") };
+  const phContact = [PH.address, PH.phone ? "Tel " + PH.phone : "", PH.fax ? "Fax " + PH.fax : ""].filter(Boolean).join("   |   ");
+  const phFoot = PH.name || PH.address ? "For use only at " + [PH.name, PH.address].filter(Boolean).join(", ") + (PH.phone ? "   |   Tel " + PH.phone : "") + (PH.fax ? "   |   Fax " + PH.fax : "") : "";
+  function footPharmacy(page, y, x0, x1) {    // centred between x0 and x1, made smaller and then cut short to fit
+    if (!phFoot) return;
+    let t = clean(phFoot), size = 6.5;
+    while (size > 5.5 && wOf(t, size) > x1 - x0) size -= 0.25;
+    while (t.length > 8 && wOf(t, size) > x1 - x0) t = t.slice(0, -2) + "\u2026";
+    page.drawText(t, { x: (x0 + x1 - wOf(t, size)) / 2, y, size, font: fonts[0], color: COL[1] });
+  }
+  // a heading row is a bold label closed in above and below by the form's own rules: it gets a tinted band
+  function headBands(ops) {
+    const rects = ops.filter(o => o[0] === "r"), lines = ops.filter(o => o[0] === "l" && o[2] === o[4]), out = [];
+    for (const o of ops) {
+      if (o[0] !== "t" || o[5] !== 1 || o[4] >= 12) continue;
+      const x = o[1] + 1, y = o[2] + 2;
+      const box = rects.filter(r => x >= r[1] && x <= r[1] + r[3] && y >= r[2] && y <= r[2] + r[4]).sort((a, b) => a[3] * a[4] - b[3] * b[4])[0];
+      if (!box) continue;
+      const ys = [box[2], box[2] + box[4]].concat(lines.filter(l => Math.min(l[1], l[3]) <= x && Math.max(l[1], l[3]) >= x && l[2] > box[2] && l[2] < box[2] + box[4]).map(l => l[2]));
+      const below = Math.max.apply(null, ys.filter(v => v <= o[2] - 1.5).concat([-1])), above = Math.min.apply(null, ys.filter(v => v >= o[2] + o[4] * 0.7).concat([9999]));
+      if (o[2] - below <= 8 && above - o[2] <= 17) out.push([box[1], below, box[3], above - below]);
+    }
+    return out;
   }
   const pages = tile.own ? tile.pages : [FORMS.page1].concat(tile.pages);   // a form with its own first page brings all of its pages
   pages.forEach((ops, i) => {
     const page = doc.addPage([612, 792]);
+    // letterhead strip
+    if (PH.name || phContact) {
+      if (PH.name) page.drawText(clean(PH.name), { x: 36, y: 775, size: 9.5, font: fonts[1], color: TEAL });
+      let c = clean(phContact), cs = 7.5; const room = 540 - (PH.name ? wOf(clean(PH.name), 9.5, 1) + 18 : 0);
+      while (cs > 6 && wOf(c, cs) > room) cs -= 0.25;
+      while (c.length > 8 && wOf(c, cs) > room) c = c.slice(0, -2) + "\u2026";
+      if (c) page.drawText(c, { x: 576 - wOf(c, cs), y: 775.5, size: cs, font: fonts[0], color: COL[1] });
+    }
+    page.drawRectangle({ x: 36, y: 768, width: 540, height: 1.6, color: TEAL });
+    page.drawRectangle({ x: 36, y: 768, width: 64, height: 1.6, color: ACCENT });
+    for (const b of headBands(ops)) page.drawRectangle({ x: b[0], y: b[1], width: b[2], height: b[3], color: TINT });
     for (const op of ops) {
-      if (op[0] === "t") drawText(page, op[1], op[2], op[3], op[4], op[5], op[6]);
-      else if (op[0] === "l") page.drawLine({ start: { x: op[1], y: op[2] }, end: { x: op[3], y: op[4] }, thickness: 0.6, color: COL[0] });
+      if (op[0] === "t") drawText(page, op[1], op[2], op[3], op[4], op[5], op[5] === 1 && op[6] === 0 ? TEAL : op[6]);
+      else if (op[0] === "l") page.drawLine({ start: { x: op[1], y: op[2] }, end: { x: op[3], y: op[4] }, thickness: 0.6, color: RULE });
       else if (op[0] === "r") page.drawRectangle({ x: op[1], y: op[2], width: op[3], height: op[4],
-        borderWidth: op[5] ? 0.6 : 0, borderColor: op[5] ? COL[0] : undefined, color: op[6] ? COL[2] : undefined });
+        borderWidth: op[5] ? 0.6 : 0, borderColor: op[5] ? RULE : undefined, color: op[6] ? TINT : undefined });
       else if (op[0] === "c") drawCheck(page, op);
       else if (op[0] === "f") drawField(page, op);
     }
-    drawText(page, 36, 22, tile.foot || "Minor Ailment - " + tile.short, 6.5, 0, 1);
-    const pn = "Page " + (i + 1) + " of " + pages.length;
+    const fl = tile.foot || "Minor Ailment - " + tile.short, pn = "Page " + (i + 1) + " of " + pages.length;
+    drawText(page, 36, 22, fl, 6.5, 0, 1);
     drawText(page, 576 - wOf(pn, 6.5), 22, pn, 6.5, 0, 1);
+    footPharmacy(page, 22, 36 + wOf(clean(fl), 6.5) + 14, 576 - wOf(pn, 6.5) - 14);
   });
 
   // ------------------------------------------------------------------ extra sheets: doctor notification, patient take-home
@@ -229,6 +270,7 @@ async function buildPdf(PDFLib, FORMS, tile, values, opts) {
         own.forEach((p, i) => {
           drawText(p, 48, 30, footLabel, 6.5, 0, 1);
           const pn = "Page " + (i + 1) + " of " + own.length; drawText(p, 564 - wOf(pn, 6.5), 30, pn, 6.5, 0, 1);
+          footPharmacy(p, 20, 48, 564);
         });
       }
     };

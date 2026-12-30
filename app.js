@@ -173,8 +173,12 @@
   });
 
   // ---------------------------------------------------------------- version and what changed
-  var VERSION = "2.0", VERSION_DATE = "24 Dec 2026";
-  var CHANGES = ["Quick check: confirm the patient qualifies before filling in the form.",
+  var VERSION = "2.1", VERSION_DATE = "30 Dec 2026";
+  var CHANGES = [
+    "The administrator can now give other people their own sign-in: temporary (it ends by itself, 7 days unless changed) or permanent. Those accounts cannot create accounts.",
+    "Each account is tied to one pharmacy. Its name, address, phone and fax are set by the administrator and cannot be changed by the account.",
+    "The pharmacy's details are printed at the top of the form pages and at the foot of every page of every document.",
+    "The assessment and prescription pages have a cleaner look: tinted headings, a pharmacy letterhead, filled tick boxes and answers in ink blue.","Quick check: confirm the patient qualifies before filling in the form.",
     "The outcome follows from the form: a prescription, self-care only, or a referral, each with its own paperwork.",
     "Referral note for the patient to take to a doctor, clinic or emergency department.",
     "Allergies now need an answer on every form, and a prescription that may clash with an allergy is flagged.",
@@ -221,14 +225,22 @@
     return st;
   }
   function refreshSite() {
-    site = loadSite();
+    if (acct) {                                // an issued account: the pharmacy is the one the administrator set, and only the pharmacist list is its own
+      var raw = store("localStorage", "ma_staff_" + userId(acct.u)), st = null, dev = null;
+      try { st = JSON.parse(raw || "null"); } catch (e) { st = null; }
+      if (!Array.isArray(st)) {                // same pharmacy as this device's own setup: start from its pharmacist list
+        try { dev = JSON.parse(store("localStorage", "ma_site") || "null"); } catch (e) { dev = null; }
+        st = dev && Array.isArray(dev.staff) && trim(dev.address) && normAddr(dev.address) === normAddr(acct.ph.address) ? dev.staff : [];
+      }
+      site = { name: trim(acct.ph.name), address: trim(acct.ph.address), phone: trim(acct.ph.phone), fax: trim(acct.ph.fax), staff: st, locked: true };
+    } else site = loadSite();
     STAFF = site.staff.filter(function (x) { return x && trim(x.name); }).map(function (x) { return [trim(x.name), trim(x.ocp)]; });
   }
   function siteReady() { return !!(trim(site.address) || trim(site.phone)); }
 
   // ---------------------------------------------------------------- capabilities
   var use = function (name) { return window.claude && window.claude.use ? window.claude.use(name).catch(function () { return null; }) : Promise.resolve(null); };
-  var dbP = use("db"), dlP = use("downloads");
+  var dlP = use("downloads");
   function within(p, ms) {
     return Promise.race([p, new Promise(function (res) { setTimeout(function () { res(null); }, ms); })]);
   }
@@ -236,27 +248,80 @@
   // ---------------------------------------------------------------- sign-in
   var ADMIN = { name: "costco", salt: "5ab13d1d6a8cef2d2e4cad27", hash: "3b861fc8ea3286826052f9cfd0a79004ed9ba63dfecee78c0470798d4117835d" };
   var OLD_ADMIN = "sa";                      // the earlier administrator name: its saved details carry over, its open sessions end
-  var user = null;
+  var user = null, acct = null;              // acct: the issued account that is signed in (null for the administrator)
   function isAdmin() { return user === ADMIN.name; }
   function userId(name) { return name.trim().toLowerCase(); }
+  var NAME_OK = /^[a-z0-9_.-]{2,24}$/;
+
+  // ---- accounts the administrator issues. With no server behind the site, an account travels as an access link:
+  // the username, a salted password hash, the end date and the pharmacy it is for, sealed so the page can tell if any of it was changed.
+  var SEAL = ["403e4c45ddd494381cce87733b098661", "df5cee876b59441b63384fc8168e9038"];
+  function b64e(str) { return btoa(unescape(encodeURIComponent(str))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); }
+  function b64d(b) { b = b.replace(/-/g, "+").replace(/_/g, "/"); while (b.length % 4) b += "="; return decodeURIComponent(escape(atob(b))); }
+  function seal(body) { return sha256(SEAL[0] + sha256(SEAL[1] + body)).slice(0, 32); }
+  function packAcct(a) { var body = b64e(JSON.stringify(a)); return body + "." + seal(body); }
+  function readAcct(code) {                    // from a whole link or the bare code; null unless it is intact
+    var m = /([A-Za-z0-9_-]{40,})\.([0-9a-f]{32})/.exec(String(code || "")), a;
+    if (!m || seal(m[1]) !== m[2]) return null;
+    try { a = JSON.parse(b64d(m[1])); } catch (e) { return null; }
+    if (!a || a.v !== 1 || !a.id || !a.s || !a.h || !a.ph || typeof a.u !== "string" || !NAME_OK.test(userId(a.u)) || userId(a.u) === userId(ADMIN.name)) return null;
+    a.code = m[0]; return a;
+  }
+  function loadAccts() { var o; try { o = JSON.parse(store("localStorage", "ma_accts") || "{}"); } catch (e) { o = {}; } return o && typeof o === "object" ? o : {}; }
+  function getAcct(name) { var c = loadAccts()[userId(name)]; return c ? readAcct(c) : null; }
+  function keepAcct(a) { var o = loadAccts(); o[userId(a.u)] = a.code; store("localStorage", "ma_accts", JSON.stringify(o)); return !!getAcct(a.u); }
+  function dropAcct(name) { var o = loadAccts(); delete o[userId(name)]; store("localStorage", "ma_accts", JSON.stringify(o)); }
+  function acctState(a) {
+    if ((window.MA_REVOKED || []).indexOf(a.id) >= 0) return "off";
+    return a.exp && Date.now() > a.exp ? "ended" : "ok";
+  }
+  function fullDate(ms) { return new Date(ms).toLocaleDateString("en-CA", { day: "numeric", month: "short", year: "numeric" }); }
+  function daysLeft(a) { return Math.max(0, Math.floor((a.exp - Date.now()) / 864e5)); }
+  function stateMsg(a) {
+    var st = acctState(a);
+    return st === "off" ? "This account has been switched off by the administrator." : st === "ended" ? "This temporary access ended on " + fullDate(a.exp) + ". Ask the administrator for a new one." : "";
+  }
 
   async function signIn(name, pass) {
     name = name.trim();
     if (!name || !pass) return "Enter your username and password.";
     if (userId(name) === userId(ADMIN.name)) {
-      if (pwHash(pass, ADMIN.salt) === ADMIN.hash) { user = ADMIN.name; return ""; }
+      if (pwHash(pass, ADMIN.salt) === ADMIN.hash) { user = ADMIN.name; acct = null; return ""; }
       return "Wrong username or password.";
     }
-    if (!/^[a-z0-9_.-]{2,24}$/.test(userId(name))) return "Wrong username or password.";
-    var db = await within(dbP, 10000);
-    if (!db) return "Other accounts can't be checked from this view. Sign in to Claude and reopen the page, or use the costco account.";
-    try {
-      var snap = await within(db.doc("users/" + userId(name)).get(), 10000);
-      if (!snap) return "The account list took too long to answer. Try again.";
-      var d = snap.exists ? snap.data() : null;
-      if (d && d.salt && pwHash(pass, d.salt) === d.hash) { user = d.username || name; return ""; }
-      return "Wrong username or password.";
-    } catch (e) { return "The account list could not be read. Try again."; }
+    if (!NAME_OK.test(userId(name))) return "Wrong username or password.";
+    var a = getAcct(name);
+    if (!a) return "This device has not been given access for that username yet. Open the access link you were sent on this device, then sign in.";
+    if (pwHash(pass, a.s).slice(0, 32) !== a.h) return "Wrong username or password.";
+    var bad = stateMsg(a); if (bad) return bad;
+    user = a.u; acct = a; return "";
+  }
+  function signOut(msg) {
+    clearDraft(); user = null; acct = null; tile = null; values = {}; store("sessionStorage", "ma_user", null); refreshSite();
+    $("loginErr").textContent = msg || ""; $("loginOk").textContent = ""; show("login");
+  }
+  // an issued account is checked again whenever it moves on, so a temporary one stops on its end date even in an open tab
+  function stillAllowed() {
+    if (!user || isAdmin()) return !!user;
+    var a = getAcct(user), msg = a ? stateMsg(a) : "This device no longer holds access for that username.";
+    if (msg) { signOut(msg); return false; }
+    acct = a; return true;
+  }
+  // an access link opened on this device: keep the account here and go to the sign-in screen
+  function takeLink(text, typed) {
+    var m = /acct=([^&\s]+)/.exec(text || ""), a = m || typed ? readAcct(m ? m[1] : text) : null;
+    if (!m && !typed) return false;
+    try { if (m && window.history && history.replaceState) history.replaceState(null, "", location.pathname + location.search); } catch (e) { /* the address stays as it is */ }
+    if (user) { clearDraft(); user = null; acct = null; tile = null; values = {}; store("sessionStorage", "ma_user", null); refreshSite(); }
+    show("login");
+    var ok = $("loginOk"), err = $("loginErr"); ok.textContent = ""; err.textContent = "";
+    if (!a) { err.textContent = "That access link is not complete or has been changed. Ask for it to be sent again."; return true; }
+    var bad = stateMsg(a); if (bad) { err.textContent = bad; return true; }
+    if (!keepAcct(a)) { err.textContent = "This browser would not save the access. Allow site data for this page, or use another browser."; return true; }
+    $("loginUser").value = a.u; $("accCode").value = "";
+    ok.textContent = "Access for " + (trim(a.ph.name) || "this pharmacy") + " is ready on this device" + (a.exp ? " until " + fullDate(a.exp) : "") + ". Sign in as " + a.u + " with the password you were given.";
+    try { $("loginPass").focus(); } catch (e) { /* not focusable yet */ }
+    return true;
   }
 
   // ---------------------------------------------------------------- form state
@@ -1338,6 +1403,8 @@
   // the PDF ticks the label boxes next to typed answers so the printed form reads as complete
   function exportValues() {
     var v = Object.assign({}, values);
+    // the pharmacy on every page is the one from Pharmacy setup (for an issued account, the one the administrator set)
+    if (site.locked || siteReady()) { v.__ph_name = site.name || ""; v.__ph_address = site.address || ""; v.__ph_phone = site.phone || ""; v.__ph_fax = site.fax || ""; }
     // history and notes are one box on screen: it prints in the form's notes area, and the history line points to it
     if (!tile.own && trim(v.assessment_notes) && !trim(v.assess_history_text)) v.assess_history_text = "See notes";
     [["assess_history", "assess_history_text"], ["assess_conditions", "assess_conditions_text"], ["assess_interactions", "assess_interactions_text"],
@@ -1353,6 +1420,7 @@
     setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
   }
   async function download() {
+    if (!stillAllowed()) return;
     var btn = $("btnDownload"); btn.disabled = true; note("Building the PDF…");
     try {
       if (values.__remember) { rememberFromForm(); if (!values.no_pcp) rememberDoctor(); usualLearn(); renderChips(); renderDoctors(); renderUsual(); }
@@ -1400,12 +1468,12 @@
   function show(view) {
     VIEWS.forEach(function (v) { $("view-" + v).hidden = v !== view; });
     $("topbar").hidden = view === "login";
-    $("who").textContent = user || "";
+    $("who").textContent = (user || "") + (acct && site.name ? " \u00b7 " + site.name : "");
     $("btnUsers").hidden = !isAdmin();
     $("btnHome").hidden = view === "home" || view === "login";
     window.scrollTo(0, 0);
   }
-  function goHome() { renderHome(); show("home"); }
+  function goHome() { if (!stillAllowed()) return; renderHome(); show("home"); }
 
   // ---- home: search, most used, a form to resume, follow-ups due
   var ALIAS = { "Allergies": "hay fever seasonal sneezing", "Oral Thrush": "candida mouth yeast", "Eye Infections": "pink eye pinkeye", "Hemorrhoids": "piles",
@@ -1447,7 +1515,9 @@
       drop.addEventListener("click", function () { clearDraft(); bar.hidden = true; });
       bar.appendChild(h("span", { text: "You left a " + d.label + " form unfinished " + mins + " min ago. It is cleared after an hour." })); bar.appendChild(res); bar.appendChild(drop);
     }
-    $("setupBar").hidden = siteReady();
+    $("setupBar").hidden = siteReady() || !isAdmin();
+    var tb = $("trialBar"); tb.hidden = !(acct && acct.exp);
+    if (acct && acct.exp) { var dl = daysLeft(acct); tb.firstChild.textContent = "Temporary access for " + (site.name || "this pharmacy") + ": ends " + fullDate(acct.exp) + " (" + (dl < 1 ? "last day" : dl === 1 ? "1 day left" : dl + " days left") + ")."; }
     renderFollowups();
     var seen = store("localStorage", "ma_seen_version"), nw = $("newBar"); nw.hidden = seen === VERSION;
     $("verLine").textContent = "Version " + VERSION + " \u00b7 " + VERSION_DATE + " \u00b7 Form wording follows the Ontario templates supplied in December 2026; it has not had an independent clinical review.";
@@ -1474,6 +1544,8 @@
   function renderSetup() {
     refreshSite();
     $("siteName").value = site.name || ""; $("siteAddress").value = site.address || ""; $("sitePhone").value = site.phone || ""; $("siteFax").value = site.fax || "";
+    ["siteName", "siteAddress", "sitePhone", "siteFax"].forEach(function (id) { $(id).disabled = !!site.locked; });
+    $("setupHint").hidden = !!site.locked; $("setupLock").hidden = !site.locked;
     var ul = $("staffList"); ul.textContent = "";
     site.staff.forEach(function (x) { ul.appendChild(setupRow(x)); });
     if (!site.staff.length) ul.appendChild(setupRow());
@@ -1486,8 +1558,9 @@
       var n = trim(li.querySelector(".st-name").value), o = trim(li.querySelector(".st-ocp").value);
       if (n) st.staff.push({ name: n, ocp: o });
     });
-    store("localStorage", "ma_site", JSON.stringify(st)); refreshSite(); renderSetup();
-    var ok = store("localStorage", "ma_site") != null;
+    var key = acct ? "ma_staff_" + userId(acct.u) : "ma_site";   // an issued account saves its pharmacist list only
+    store("localStorage", key, JSON.stringify(acct ? st.staff : st)); refreshSite(); renderSetup();
+    var ok = store("localStorage", key) != null;
     $("setupNote").textContent = ok ? "Saved on this device. New forms use these details." : "This browser would not save the details. They will last until the tab is closed.";
     $("setupNote").className = "note " + (ok ? "good" : "bad");
   }
@@ -1533,45 +1606,60 @@
   }
   // ---------------------------------------------------------------- user management (administrator only)
   function usersNote(msg, bad) { var n = $("usersNote"); n.textContent = msg; n.className = "note" + (bad ? " bad" : msg ? " good" : ""); }
-  async function loadUsers() {
-    var list = $("userList"); list.textContent = "";
-    list.appendChild(h("li", {}, h("strong", { text: ADMIN.name }), h("span", { class: "tag", text: "Administrator" })));
-    var db = await within(dbP, 10000);
-    $("userForm").hidden = !db;
-    if (!db) { usersNote("New accounts can't be saved from this view. Open the page while signed in to Claude with permission to contribute to it.", true); return; }
-    try {
-      var snap = await within(db.collection("users").get(), 10000);
-      if (!snap) { usersNote("The account list took too long to answer. Reopen this screen to try again.", true); return; }
-      snap.docs.forEach(function (d) {
-        var data = d.data() || {}, name = String(data.username || d.id || "");
-        var rm = h("button", { type: "button", class: "ghost small", text: "Remove" });
-        rm.addEventListener("click", async function () {
-          rm.disabled = true;
-          try { await db.doc("users/" + userId(name)).delete(); usersNote("Removed " + name + "."); loadUsers(); }
-          catch (e) { rm.disabled = false; usersNote("Could not remove " + name + ". Your Claude access to this page may not allow changes.", true); }
-        });
-        list.appendChild(h("li", {}, h("strong", { text: name }), rm));
-      });
-    } catch (e) { usersNote("The account list could not be read.", true); }
+  var SITE_URL = "https://pharmacy1261.github.io/minor-ailment-forms/";
+  function linkFor(code) { return (/^https?:$/.test(location.protocol) ? location.origin + location.pathname : SITE_URL) + "#acct=" + code; }
+  function inviteFor(a) {
+    return "You have access to Minor Ailment Forms for " + (trim(a.ph.name) || "your pharmacy") + (a.exp ? " until " + fullDate(a.exp) : "") + ".\n\n" +
+      "1. Open this link once on each computer or tablet you will use at the pharmacy:\n" + linkFor(a.code) + "\n\n" +
+      "2. Sign in with the username " + a.u + " and the password I give you separately.\n\n" +
+      "The forms print this pharmacy's name and address on every page, so the sign-in is for this location only.";
   }
-  async function addUser(ev) {
+  function fillAcctPharmacy() {
+    var own = loadSite();
+    $("accPhName").value = own.name || ""; $("accPhAddress").value = own.address || ""; $("accPhPhone").value = own.phone || ""; $("accPhFax").value = own.fax || "";
+  }
+  function showIssued(a) {
+    var box = $("issuedCard"); box.hidden = !a; if (!a) return;
+    $("issuedSum").textContent = a.u + " \u00b7 " + (a.exp ? "temporary, ends " + fullDate(a.exp) : "permanent") + " \u00b7 " + trim(a.ph.name) + ", " + trim(a.ph.address);
+    $("accLink").value = linkFor(a.code);
+    $("btnCopyLink").onclick = function () { copyText(linkFor(a.code), $("btnCopyLink")); };
+    $("btnCopyInvite").onclick = function () { copyText(inviteFor(a), $("btnCopyInvite")); };
+  }
+  function loadUsers() {
+    var list = $("userList"); list.textContent = "";
+    list.appendChild(h("li", {}, h("span", {}, h("strong", { text: ADMIN.name })), h("span", { class: "tag", text: "Administrator" })));
+    loadList("ma_issued").sort(function (a, b) { return b.iat - a.iat; }).forEach(function (rec) {
+      var a = readAcct(rec.code); if (!a) return;
+      var st = acctState(a), label = st === "off" ? "Switched off" : st === "ended" ? "Ended " + fullDate(a.exp) : a.exp ? "Temporary \u00b7 ends " + fullDate(a.exp) : "Permanent";
+      var cp = h("button", { type: "button", class: "ghost small", text: "Show link" }), rm = h("button", { type: "button", class: "ghost small", text: "Remove" });
+      cp.addEventListener("click", function () { showIssued(a); $("issuedCard").scrollIntoView({ block: "nearest" }); });
+      rm.addEventListener("click", function () {
+        saveList("ma_issued", loadList("ma_issued").filter(function (o) { return o.code !== rec.code; })); dropAcct(a.u); showIssued(null); loadUsers();
+        usersNote("Removed " + a.u + " from this list and from this device." + (st === "ok" ? " A device that already opened its link can still sign in" + (a.exp ? " until " + fullDate(a.exp) : "") + ". To stop it sooner, the account's ID (" + a.id + ") has to go on the site's blocked list." : ""));
+      });
+      list.appendChild(h("li", {}, h("span", { class: "acc" }, h("strong", { text: a.u }), h("small", { text: [trim(a.ph.name), trim(a.ph.address)].filter(Boolean).join(", ") + " \u00b7 ID " + a.id })),
+        h("span", { class: "acts" }, h("span", { class: "tag" + (st === "ok" ? "" : " off"), text: label }), cp, rm)));
+    });
+  }
+  function addUser(ev) {
     ev.preventDefault();
     if (!isAdmin()) return;
-    var name = $("newUser").value.trim(), pass = $("newPass").value, id = userId(name);
-    if (!/^[a-z0-9_.-]{2,24}$/.test(id)) return usersNote("Usernames are 2 to 24 letters, numbers, dots, dashes or underscores.", true);
+    var name = $("newUser").value.trim(), pass = $("newPass").value, id = userId(name), temp = $("typeTemp").checked, days = Math.round(+$("newDays").value);
+    var ph = { name: trim($("accPhName").value), address: trim($("accPhAddress").value), phone: fmtPhone($("accPhPhone").value), fax: fmtPhone($("accPhFax").value) };
+    if (!NAME_OK.test(id)) return usersNote("Usernames are 2 to 24 letters, numbers, dots, dashes or underscores.", true);
     if (id === userId(ADMIN.name)) return usersNote("That username is taken.", true);
-    if (pass.length < 5) return usersNote("Use a password of at least 5 characters.", true);
-    var db = await within(dbP, 10000);
-    if (!db) return usersNote("New accounts can't be saved from this view.", true);
-    try {
-      var ref = db.doc("users/" + id), snap = await ref.get();
-      if (snap && snap.exists) return usersNote("That username is taken.", true);
-      var salt = newSalt();
-      await ref.set({ username: name, salt: salt, hash: pwHash(pass, salt), createdAt: Date.now() });
-      $("newUser").value = ""; $("newPass").value = "";
-      usersNote("Added " + name + ". Give them the username and password yourself.");
-      loadUsers();
-    } catch (e) { usersNote("Could not save the account. Your Claude access to this page may not allow changes.", true); }
+    if (loadList("ma_issued").some(function (o) { var x = readAcct(o.code); return x && userId(x.u) === id; })) return usersNote("That username is already on the list. Remove it first, or pick another.", true);
+    if (pass.length < 6) return usersNote("Use a password of at least 6 characters.", true);
+    if (temp && !(days >= 1 && days <= 90)) return usersNote("A temporary account lasts 1 to 90 days.", true);
+    if (!ph.name || !ph.address) return usersNote("Enter the name and address of the pharmacy this account is for.", true);
+    var end = new Date(); end.setDate(end.getDate() + days); end.setHours(23, 59, 59, 0);
+    var salt = newSalt().slice(0, 16), a = { v: 1, id: newSalt().slice(0, 8), u: name, s: salt, h: pwHash(pass, salt).slice(0, 32), t: temp ? "temp" : "perm", iat: Date.now(), exp: temp ? end.getTime() : 0, ph: ph };
+    a = readAcct(packAcct(a));
+    var l = loadList("ma_issued"); l.push({ code: a.code, iat: a.iat }); saveList("ma_issued", l);
+    keepAcct(a);                                // ready on this device as well
+    $("newUser").value = ""; $("newPass").value = "";
+    usersNote("Created " + a.u + ". Send the link below, and give the password separately.");
+    showIssued(a); loadUsers();
   }
 
   // ---------------------------------------------------------------- wiring
@@ -1581,11 +1669,16 @@
     btn.disabled = true; err.textContent = "Checking…";
     var msg = await signIn($("loginUser").value, $("loginPass").value);
     btn.disabled = false; err.textContent = msg;
-    if (!msg) { $("loginPass").value = ""; store("sessionStorage", "ma_user", user); refreshSite(); goHome(); }
+    if (!msg) { $("loginPass").value = ""; $("loginOk").textContent = ""; store("sessionStorage", "ma_user", user); refreshSite(); goHome(); }
   });
   window.__maTest.qtyFrom = qtyFrom; window.__maTest.hcnOk = hcnOk; window.__maTest.dobTyping = dobTyping; window.__maTest.hcnTyping = hcnTyping;
   window.__maTest.fmtPhone = fmtPhone; window.__maTest.fmtHcn = fmtHcn; window.__maTest.ageText = ageText;
-  $("btnOut").addEventListener("click", function () { clearDraft(); user = null; tile = null; values = {}; store("sessionStorage", "ma_user", null); show("login"); });
+  $("btnOut").addEventListener("click", function () { signOut(""); });
+  $("btnAccCode").addEventListener("click", function () { takeLink($("accCode").value, true); });
+  $("btnAccMine").addEventListener("click", fillAcctPharmacy);
+  $("typeTemp").addEventListener("change", function () { $("daysFld").hidden = false; });
+  $("typePerm").addEventListener("change", function () { $("daysFld").hidden = true; });
+  window.addEventListener("hashchange", function () { takeLink(location.hash, false); });
   $("btnHome").addEventListener("click", goHome);
   $("btnSetup").addEventListener("click", function () { renderSetup(); show("setup"); });
   $("btnSetupNow").addEventListener("click", function () { renderSetup(); show("setup"); });
@@ -1613,7 +1706,7 @@
     saveList("ma_reports", reps.slice(-100)); $("reportText").value = ""; $("reportBox").hidden = true;
     note("Saved your report. It is listed on the Activity screen, ready to copy and send to whoever looks after the forms.");
   });
-  $("btnUsers").addEventListener("click", function () { if (isAdmin()) { usersNote(""); show("users"); loadUsers(); } });
+  $("btnUsers").addEventListener("click", function () { if (isAdmin()) { usersNote(""); showIssued(null); if (!trim($("accPhName").value) && !trim($("accPhAddress").value)) fillAcctPharmacy(); show("users"); loadUsers(); } });
   $("userForm").addEventListener("submit", addUser);
   $("btnDownload").addEventListener("click", download);
   $("btnClear").addEventListener("click", function () { $("clearAsk").hidden = false; });
@@ -1656,9 +1749,12 @@
   if (hot && hot.snapshot) { try { hot.snapshot(function () { return tile && !$("view-form").hidden ? { label: tile.label, values: values } : {}; }); } catch (e) { /* no hot reload here */ } }
   function boot(d) {
     if (booted) return; booted = true;
+    if (takeLink(location.hash, false)) return;
     var back = store("sessionStorage", "ma_user");
     if (!back || userId(back) === OLD_ADMIN) { store("sessionStorage", "ma_user", null); show("login"); return; }
-    user = back; refreshSite(); goHome();
+    user = back;
+    if (!isAdmin()) { acct = getAcct(back); if (!acct) { signOut(""); return; } if (!stillAllowed()) return; }
+    refreshSite(); goHome();
     if (d && d.label && d.values && resumeForm(d)) show("form");
   }
   if (hot && hot.ready) { try { hot.ready(boot); } catch (e) { boot({}); } setTimeout(function () { boot({}); }, 1500); }
