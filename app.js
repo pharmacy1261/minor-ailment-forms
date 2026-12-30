@@ -175,7 +175,7 @@
   });
 
   // ---------------------------------------------------------------- version and what changed
-  var VERSION = "2.3", VERSION_DATE = "30 Dec 2026";
+  var VERSION = "2.4", VERSION_DATE = "30 Dec 2026";
   var CHANGES = [
     "Sign-ins are now checked online. The administrator creates temporary (7 days unless changed) or permanent accounts on the Users screen and can switch one off at any moment; those accounts cannot create accounts.",
     "Everything the pharmacy shares is the same on every computer: pharmacy details, the pharmacist list, saved doctors, follow-up reminders and the Activity counts. Patient details are still never sent or saved.",
@@ -241,10 +241,10 @@
   }
 
   // ---------------------------------------------------------------- sign-in
-  var ADMIN = { name: "costco", salt: "5ab13d1d6a8cef2d2e4cad27", hash: "3b861fc8ea3286826052f9cfd0a79004ed9ba63dfecee78c0470798d4117835d" };
   var OLD_ADMIN = "sa";                      // the earlier administrator name: its saved details carry over, its open sessions end
   var user = null, acct = null, token = null, me = null;   // acct: the signed-in account when it is not the administrator
-  function isAdmin() { return user === ADMIN.name; }
+  var adminMode = false;                     // set from the database at sign-in, never from the username
+  function isAdmin() { return adminMode; }
   function userId(name) { return name.trim().toLowerCase(); }
   var NAME_OK = /^[a-z0-9_.-]{2,24}$/;
 
@@ -269,7 +269,7 @@
   var WHY = { off: "This account has been switched off by the administrator.", signed_out: "You were signed out. Sign in again.", not_admin: "You were signed out. Sign in again." };
   function whyMsg(code, exp) { return code === "ended" ? "This temporary access " + (exp ? "ended on " + fullDate(exp) : "has ended") + ". Ask the administrator for a new one." : WHY[code] || ""; }
   function setMe(m) {
-    me = m; user = m.role === "admin" ? ADMIN.name : m.username;
+    me = m; user = m.username; adminMode = m.role === "admin";
     acct = m.role === "admin" ? null : { u: m.username, ph: m.pharmacy || {}, exp: m.exp || 0 };
     store("sessionStorage", "ma_user", user); store("sessionStorage", "ma_me", JSON.stringify(m)); store("sessionStorage", "ma_token", token);
   }
@@ -278,21 +278,24 @@
     name = name.trim();
     if (!name || !pass) return "Enter your username and password.";
     if (!NAME_OK.test(userId(name))) return "Wrong username or password.";
-    var admin = userId(name) === userId(ADMIN.name), args = { p_username: name, p_secret: secretFor(name, pass) };
-    if (admin) args.p_legacy = pwSteps(pass, ADMIN.salt, 2999);
-    var r = await api("ma_sign_in", args), d = r.data;
+    var r = await api("ma_sign_in", { p_username: name, p_secret: secretFor(name, pass) }), d = r.data;
     if (r.err || !d) {
-      // no connection: the administrator can still work on this computer alone, as before
-      if (admin && pwHash(pass, ADMIN.salt) === ADMIN.hash) { user = ADMIN.name; acct = null; token = null; me = null; store("sessionStorage", "ma_user", user); return ""; }
-      return admin ? "Wrong username or password, or the sign-in service can't be reached." : "The sign-in service can't be reached. Check the internet connection and try again.";
+      // no connection: an administrator who has signed in on this computer before can still work on it alone
+      var off = obj(rawGet("ma_offline"));
+      if (off.u === userId(name) && off.s && pwHash(pass, off.s) === off.h) {
+        user = name; adminMode = true; acct = null; token = null; me = null; store("sessionStorage", "ma_user", user); store("sessionStorage", "ma_offadmin", "1"); return "";
+      }
+      return "The sign-in service can't be reached. Check the internet connection and try again.";
     }
     if (d.error) return d.error === "locked" ? "Too many wrong tries. Wait 15 minutes and try again." : whyMsg(d.error, d.exp) || "Wrong username or password.";
-    token = d.token; setMe(d.me);
+    token = d.token; setMe(d.me); store("sessionStorage", "ma_offadmin", null);
+    if (adminMode) keepOffline(name, pass);
     return "";
   }
+  function keepOffline(name, pass) { var sl = newSalt(); rawSet("ma_offline", JSON.stringify({ u: userId(name), s: sl, h: pwHash(pass, sl) })); }
   function signOut(msg) {
     if (token) api("ma_sign_out", { p_token: token });
-    clearDraft(); clearTimeout(pushT); user = null; acct = null; token = null; me = null; synced = {}; dirty = {}; tile = null; values = {};
+    clearDraft(); clearTimeout(pushT); user = null; adminMode = false; acct = null; token = null; me = null; store("sessionStorage", "ma_offadmin", null); synced = {}; dirty = {}; tile = null; values = {};
     store("sessionStorage", "ma_user", null); store("sessionStorage", "ma_me", null); store("sessionStorage", "ma_token", null); refreshSite();
     $("loginErr").textContent = msg || ""; show("login");
   }
@@ -1702,7 +1705,7 @@
   }
   async function loadUsers() {
     var list = $("userList"); list.textContent = "";
-    $("userForm").hidden = !token;
+    $("userForm").hidden = !token; $("myForm").hidden = !token;
     if (!token) { $("listNote").textContent = "This computer is not connected to the sign-in service, so accounts can't be shown or changed. Check the internet connection, then sign out and in again."; return; }
     $("listNote").textContent = "Loading\u2026";
     var r = await api("ma_admin_accounts", { p_token: token });
@@ -1730,6 +1733,24 @@
       list.appendChild(h("li", {}, h("span", { class: "acc" }, h("strong", { text: a.username }),
         h("small", { text: [trim(ph.name), trim(ph.address)].filter(Boolean).join(", ") + (a.last_login ? " \u00b7 last signed in " + fullDate(a.last_login) : admin ? "" : " \u00b7 not signed in yet") })), acts));
     });
+  }
+  async function changeSignIn(ev) {
+    ev.preventDefault();
+    if (!isAdmin() || !token) return;
+    var name = trim($("myUser").value), cur = $("myCur").value, np = $("myNew").value, note = $("myNote"), btn = $("btnMy");
+    function say(m, bad) { note.textContent = m; note.className = "note" + (bad ? " bad" : m ? " good" : ""); }
+    if (!NAME_OK.test(userId(name))) return say("Usernames are 2 to 24 letters, numbers, dots, dashes or underscores.", true);
+    if (!cur) return say("Enter your current password.", true);
+    if (np.length < 8) return say("Use a new password of at least 8 characters.", true);
+    btn.disabled = true; say("Changing\u2026");
+    await flush();
+    var r = await api("ma_change_sign_in", { p_token: token, p_current: secretFor(user, cur), p_username: name, p_secret: secretFor(name, np) }), d = r.data || {};
+    btn.disabled = false;
+    if (r.err) { if (!authFail(r.err)) say("The change could not be saved. Check the internet connection and try again.", true); return; }
+    if (d.error) return say(d.error === "wrong" ? "The current password is not right." : d.error === "taken" ? "That username is taken." : d.error === "locked" ? "Too many wrong tries. Wait 15 minutes and try again." : "The change could not be saved (" + d.error + ").", true);
+    setMe(d.me); keepOffline(name, np); $("myCur").value = ""; $("myNew").value = "";
+    await pull(); show("users"); loadUsers();
+    say("Changed. From now on sign in as " + d.me.username + " with the new password. Other computers signed in as the administrator were signed out.");
   }
   async function addUser(ev) {
     ev.preventDefault();
@@ -1799,7 +1820,8 @@
     saveList("ma_reports", reps.slice(-100)); $("reportText").value = ""; $("reportBox").hidden = true;
     note("Saved your report. It is listed on the Activity screen, ready to copy and send to whoever looks after the forms.");
   });
-  $("btnUsers").addEventListener("click", function () { if (isAdmin()) { usersNote(""); show("users"); loadUsers(); } });
+  $("myForm").addEventListener("submit", changeSignIn);
+  $("btnUsers").addEventListener("click", function () { if (isAdmin()) { usersNote(""); $("myUser").value = user || ""; $("myNote").textContent = ""; show("users"); loadUsers(); } });
   $("userForm").addEventListener("submit", addUser);
   $("btnDownload").addEventListener("click", download);
   $("btnClear").addEventListener("click", function () { $("clearAsk").hidden = false; });
@@ -1846,7 +1868,7 @@
     try { cached = JSON.parse(store("sessionStorage", "ma_me") || "null"); } catch (e) { cached = null; }
     if (!back || userId(back) === OLD_ADMIN) { store("sessionStorage", "ma_user", null); show("login"); return; }
     if (tk && cached && cached.username) { token = tk; setMe(cached); }      // a tab reloaded while signed in: carry on, and check with the database behind it
-    else if (userId(back) === userId(ADMIN.name)) user = ADMIN.name;           // the administrator working without a connection
+    else if (store("sessionStorage", "ma_offadmin") === "1") { user = back; adminMode = true; }   // the administrator working without a connection
     else { signOut(""); return; }
     if (!stillAllowed()) return;
     refreshSite(); goHome();

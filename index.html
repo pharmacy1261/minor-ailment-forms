@@ -235,7 +235,7 @@ a.lk{color:var(--accent);font-size:14px}
 </style>
 <section id="view-users" hidden>
   <h1>Users</h1>
-  <p class="hint">Only the costco sign-in sees this screen. Accounts made here can sign in and fill forms. They work on any computer, cannot create accounts, and cannot change the pharmacy their forms are printed for.</p>
+  <p class="hint">Only the administrator sees this screen. Accounts made here can sign in and fill forms. They work on any computer, cannot create accounts, and cannot change the pharmacy their forms are printed for.</p>
   <form class="card" id="userForm" autocomplete="off">
     <h2>Create an account</h2>
     <div class="grid">
@@ -264,6 +264,17 @@ a.lk{color:var(--accent);font-size:14px}
     <ul id="userList"></ul>
     <p class="hint" id="listNote" style="margin:0"></p>
   </div>
+  <form class="card" id="myForm" autocomplete="off">
+    <h2>Your sign-in</h2>
+    <p class="hint" style="margin:0">Change the administrator's own username or password. You need the current password, and other computers signed in as the administrator are signed out.</p>
+    <div class="grid">
+      <label class="fld" for="myUser"><span>Username</span><input id="myUser" type="text" autocapitalize="off"></label>
+      <label class="fld" for="myCur"><span>Current password</span><input id="myCur" type="password" autocomplete="current-password"></label>
+      <label class="fld" for="myNew"><span>New password</span><input id="myNew" type="password" autocomplete="new-password"></label>
+    </div>
+    <div class="acts"><button type="submit" id="btnMy">Change my sign-in</button></div>
+    <p class="note" id="myNote" role="status"></p>
+  </form>
 </section>
 
 <style>
@@ -371,9 +382,9 @@ a.lk{color:var(--accent);font-size:14px}
 </main>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
-<script src="forms.js?v=2.3"></script>
-<script src="pdfgen.js?v=2.3"></script>
-<script src="handouts.js?v=2.3"></script>
-<script src="app.js?v=2.3"></script>
+<script src="forms.js?v=2.4"></script>
+<script src="pdfgen.js?v=2.4"></script>
+<script src="handouts.js?v=2.4"></script>
+<script src="app.js?v=2.4"></script>
 </body>
 </html>
