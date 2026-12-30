@@ -175,7 +175,7 @@
   });
 
   // ---------------------------------------------------------------- version and what changed
-  var VERSION = "2.2", VERSION_DATE = "30 Dec 2026";
+  var VERSION = "2.3", VERSION_DATE = "30 Dec 2026";
   var CHANGES = [
     "Sign-ins are now checked online. The administrator creates temporary (7 days unless changed) or permanent accounts on the Users screen and can switch one off at any moment; those accounts cannot create accounts.",
     "Everything the pharmacy shares is the same on every computer: pharmacy details, the pharmacist list, saved doctors, follow-up reminders and the Activity counts. Patient details are still never sent or saved.",
@@ -1744,9 +1744,15 @@
     var r = await api("ma_admin_create_account", { p_token: token, p_username: name, p_secret: secretFor(name, pass), p_days: temp ? days : null, p_pharmacy: ph }), d = r.data || {};
     btn.disabled = false;
     if (r.err) { if (!authFail(r.err)) usersNote("The account could not be created. Check the internet connection and try again.", true); return; }
+    if (d.error === "same_address") {
+      var o = d.pharmacy || {};
+      return usersNote("That address already belongs to " + (o.name || "another pharmacy") + " (" + [o.address, o.phone, o.fax].filter(Boolean).join(", ") + "). For a different pharmacy, enter its own address. To add this person to that pharmacy, press \"Use my pharmacy's details\" or enter its details exactly.", true);
+    }
     if (d.error) return usersNote(d.error === "taken" ? "That username is taken." : d.error === "pharmacy" ? "Enter the name and address of the pharmacy this account is for." : "The account could not be created (" + d.error + ").", true);
     $("newUser").value = ""; $("newPass").value = "";
-    usersNote("Created " + name + (d.exp ? ", ending " + fullDate(d.exp) : "") + ". Give them the username and password; it works on any computer.");
+    ["accPhName", "accPhAddress", "accPhPhone", "accPhFax"].forEach(function (i) { $(i).value = ""; });
+    var np = d.pharmacy || ph;
+    usersNote("Created " + name + " for " + np.name + ", " + np.address + (d.exp ? ". It ends " + fullDate(d.exp) : "") + ". Give them the username and password; it works on any computer.");
     loadUsers();
   }
 
@@ -1793,7 +1799,7 @@
     saveList("ma_reports", reps.slice(-100)); $("reportText").value = ""; $("reportBox").hidden = true;
     note("Saved your report. It is listed on the Activity screen, ready to copy and send to whoever looks after the forms.");
   });
-  $("btnUsers").addEventListener("click", function () { if (isAdmin()) { usersNote(""); if (!trim($("accPhName").value) && !trim($("accPhAddress").value)) fillAcctPharmacy(); show("users"); loadUsers(); } });
+  $("btnUsers").addEventListener("click", function () { if (isAdmin()) { usersNote(""); show("users"); loadUsers(); } });
   $("userForm").addEventListener("submit", addUser);
   $("btnDownload").addEventListener("click", download);
   $("btnClear").addEventListener("click", function () { $("clearAsk").hidden = false; });
