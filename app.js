@@ -23,6 +23,7 @@
       if (val === undefined) return s.getItem(key);
       if (val === null) s.removeItem(key); else s.setItem(key, val);
     } catch (e) { /* storage unavailable */ }
+    if (kind === "localStorage") touch(key);
     return null;
   }
   function sha256(str) {
@@ -58,11 +59,12 @@
     }
     return H.map(function (x) { return ("00000000" + x.toString(16)).slice(-8); }).join("");
   }
-  function pwHash(pass, salt) {
+  function pwSteps(pass, salt, n) {
     var x = sha256(salt + ":" + pass);
-    for (var i = 0; i < 3000; i++) x = sha256(x + salt);
+    for (var i = 0; i < n; i++) x = sha256(x + salt);
     return x;
   }
+  function pwHash(pass, salt) { return pwSteps(pass, salt, 3000); }
   function newSalt() {
     var a = new Uint8Array(12);
     try { crypto.getRandomValues(a); } catch (e) { for (var i = 0; i < 12; i++) a[i] = Math.floor(Math.random() * 256); }
@@ -173,9 +175,10 @@
   });
 
   // ---------------------------------------------------------------- version and what changed
-  var VERSION = "2.1", VERSION_DATE = "30 Dec 2026";
+  var VERSION = "2.2", VERSION_DATE = "30 Dec 2026";
   var CHANGES = [
-    "The administrator can now give other people their own sign-in: temporary (it ends by itself, 7 days unless changed) or permanent. Those accounts cannot create accounts.",
+    "Sign-ins are now checked online. The administrator creates temporary (7 days unless changed) or permanent accounts on the Users screen and can switch one off at any moment; those accounts cannot create accounts.",
+    "Everything the pharmacy shares is the same on every computer: pharmacy details, the pharmacist list, saved doctors, follow-up reminders and the Activity counts. Patient details are still never sent or saved.",
     "Each account is tied to one pharmacy. Its name, address, phone and fax are set by the administrator and cannot be changed by the account.",
     "The pharmacy's details are printed at the top of the form pages and at the foot of every page of every document.",
     "The assessment and prescription pages have a cleaner look: tinted headings, a pharmacy letterhead, filled tick boxes and answers in ink blue.","Quick check: confirm the patient qualifies before filling in the form.",
@@ -225,15 +228,7 @@
     return st;
   }
   function refreshSite() {
-    if (acct) {                                // an issued account: the pharmacy is the one the administrator set, and only the pharmacist list is its own
-      var raw = store("localStorage", "ma_staff_" + userId(acct.u)), st = null, dev = null;
-      try { st = JSON.parse(raw || "null"); } catch (e) { st = null; }
-      if (!Array.isArray(st)) {                // same pharmacy as this device's own setup: start from its pharmacist list
-        try { dev = JSON.parse(store("localStorage", "ma_site") || "null"); } catch (e) { dev = null; }
-        st = dev && Array.isArray(dev.staff) && trim(dev.address) && normAddr(dev.address) === normAddr(acct.ph.address) ? dev.staff : [];
-      }
-      site = { name: trim(acct.ph.name), address: trim(acct.ph.address), phone: trim(acct.ph.phone), fax: trim(acct.ph.fax), staff: st, locked: true };
-    } else site = loadSite();
+    site = loadSite(); if (acct) site.locked = true;   // an issued account cannot edit its pharmacy's details
     STAFF = site.staff.filter(function (x) { return x && trim(x.name); }).map(function (x) { return [trim(x.name), trim(x.ocp)]; });
   }
   function siteReady() { return !!(trim(site.address) || trim(site.phone)); }
@@ -248,80 +243,174 @@
   // ---------------------------------------------------------------- sign-in
   var ADMIN = { name: "costco", salt: "5ab13d1d6a8cef2d2e4cad27", hash: "3b861fc8ea3286826052f9cfd0a79004ed9ba63dfecee78c0470798d4117835d" };
   var OLD_ADMIN = "sa";                      // the earlier administrator name: its saved details carry over, its open sessions end
-  var user = null, acct = null;              // acct: the issued account that is signed in (null for the administrator)
+  var user = null, acct = null, token = null, me = null;   // acct: the signed-in account when it is not the administrator
   function isAdmin() { return user === ADMIN.name; }
   function userId(name) { return name.trim().toLowerCase(); }
   var NAME_OK = /^[a-z0-9_.-]{2,24}$/;
 
-  // ---- accounts the administrator issues. With no server behind the site, an account travels as an access link:
-  // the username, a salted password hash, the end date and the pharmacy it is for, sealed so the page can tell if any of it was changed.
-  var SEAL = ["403e4c45ddd494381cce87733b098661", "df5cee876b59441b63384fc8168e9038"];
-  function b64e(str) { return btoa(unescape(encodeURIComponent(str))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); }
-  function b64d(b) { b = b.replace(/-/g, "+").replace(/_/g, "/"); while (b.length % 4) b += "="; return decodeURIComponent(escape(atob(b))); }
-  function seal(body) { return sha256(SEAL[0] + sha256(SEAL[1] + body)).slice(0, 32); }
-  function packAcct(a) { var body = b64e(JSON.stringify(a)); return body + "." + seal(body); }
-  function readAcct(code) {                    // from a whole link or the bare code; null unless it is intact
-    var m = /([A-Za-z0-9_-]{40,})\.([0-9a-f]{32})/.exec(String(code || "")), a;
-    if (!m || seal(m[1]) !== m[2]) return null;
-    try { a = JSON.parse(b64d(m[1])); } catch (e) { return null; }
-    if (!a || a.v !== 1 || !a.id || !a.s || !a.h || !a.ph || typeof a.u !== "string" || !NAME_OK.test(userId(a.u)) || userId(a.u) === userId(ADMIN.name)) return null;
-    a.code = m[0]; return a;
+  // ---- the site's database: sign-ins and what a pharmacy shares between its computers. No patient details are ever sent to it.
+  var SB = { url: "https://kqceomlbbuttguxwsytj.supabase.co",
+    key: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtxY2VvbWxiYnV0dGd1eHdzeXRqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTg1NzExMDAsImV4cCI6MjExNDE0NzEwMH0.fscnHxhJqr7xDhPeKjVmQOWlvdBNPqUdjLX5GVqncts" };
+  async function api(fn, args) {               // { data } or { err }: offline, server, or a reason the database gave (signed_out, off, ended, not_admin)
+    var ctl = typeof AbortController === "function" ? new AbortController() : null, t = setTimeout(function () { if (ctl) ctl.abort(); }, 15000);
+    try {
+      var r = await fetch(SB.url + "/rest/v1/rpc/" + fn, { method: "POST", headers: { apikey: SB.key, Authorization: "Bearer " + SB.key, "Content-Type": "application/json" },
+        body: JSON.stringify(args || {}), signal: ctl ? ctl.signal : undefined });
+      var j = null; try { j = await r.json(); } catch (e) { j = null; }
+      if (!r.ok) { var m = /ma:(\w+)/.exec((j && j.message) || ""); return { err: m ? m[1] : "server" }; }
+      return { data: j };
+    } catch (e) { return { err: "offline" }; }
+    finally { clearTimeout(t); }
   }
-  function loadAccts() { var o; try { o = JSON.parse(store("localStorage", "ma_accts") || "{}"); } catch (e) { o = {}; } return o && typeof o === "object" ? o : {}; }
-  function getAcct(name) { var c = loadAccts()[userId(name)]; return c ? readAcct(c) : null; }
-  function keepAcct(a) { var o = loadAccts(); o[userId(a.u)] = a.code; store("localStorage", "ma_accts", JSON.stringify(o)); return !!getAcct(a.u); }
-  function dropAcct(name) { var o = loadAccts(); delete o[userId(name)]; store("localStorage", "ma_accts", JSON.stringify(o)); }
-  function acctState(a) {
-    if ((window.MA_REVOKED || []).indexOf(a.id) >= 0) return "off";
-    return a.exp && Date.now() > a.exp ? "ended" : "ok";
-  }
+  // the password itself never leaves the browser: what is sent is a one-way scramble of it
+  function secretFor(name, pass) { return pwHash(pass, sha256("ma-forms:" + userId(name)).slice(0, 24)); }
   function fullDate(ms) { return new Date(ms).toLocaleDateString("en-CA", { day: "numeric", month: "short", year: "numeric" }); }
   function daysLeft(a) { return Math.max(0, Math.floor((a.exp - Date.now()) / 864e5)); }
-  function stateMsg(a) {
-    var st = acctState(a);
-    return st === "off" ? "This account has been switched off by the administrator." : st === "ended" ? "This temporary access ended on " + fullDate(a.exp) + ". Ask the administrator for a new one." : "";
+  var WHY = { off: "This account has been switched off by the administrator.", signed_out: "You were signed out. Sign in again.", not_admin: "You were signed out. Sign in again." };
+  function whyMsg(code, exp) { return code === "ended" ? "This temporary access " + (exp ? "ended on " + fullDate(exp) : "has ended") + ". Ask the administrator for a new one." : WHY[code] || ""; }
+  function setMe(m) {
+    me = m; user = m.role === "admin" ? ADMIN.name : m.username;
+    acct = m.role === "admin" ? null : { u: m.username, ph: m.pharmacy || {}, exp: m.exp || 0 };
+    store("sessionStorage", "ma_user", user); store("sessionStorage", "ma_me", JSON.stringify(m)); store("sessionStorage", "ma_token", token);
   }
 
   async function signIn(name, pass) {
     name = name.trim();
     if (!name || !pass) return "Enter your username and password.";
-    if (userId(name) === userId(ADMIN.name)) {
-      if (pwHash(pass, ADMIN.salt) === ADMIN.hash) { user = ADMIN.name; acct = null; return ""; }
-      return "Wrong username or password.";
-    }
     if (!NAME_OK.test(userId(name))) return "Wrong username or password.";
-    var a = getAcct(name);
-    if (!a) return "This device has not been given access for that username yet. Open the access link you were sent on this device, then sign in.";
-    if (pwHash(pass, a.s).slice(0, 32) !== a.h) return "Wrong username or password.";
-    var bad = stateMsg(a); if (bad) return bad;
-    user = a.u; acct = a; return "";
+    var admin = userId(name) === userId(ADMIN.name), args = { p_username: name, p_secret: secretFor(name, pass) };
+    if (admin) args.p_legacy = pwSteps(pass, ADMIN.salt, 2999);
+    var r = await api("ma_sign_in", args), d = r.data;
+    if (r.err || !d) {
+      // no connection: the administrator can still work on this computer alone, as before
+      if (admin && pwHash(pass, ADMIN.salt) === ADMIN.hash) { user = ADMIN.name; acct = null; token = null; me = null; store("sessionStorage", "ma_user", user); return ""; }
+      return admin ? "Wrong username or password, or the sign-in service can't be reached." : "The sign-in service can't be reached. Check the internet connection and try again.";
+    }
+    if (d.error) return d.error === "locked" ? "Too many wrong tries. Wait 15 minutes and try again." : whyMsg(d.error, d.exp) || "Wrong username or password.";
+    token = d.token; setMe(d.me);
+    return "";
   }
   function signOut(msg) {
-    clearDraft(); user = null; acct = null; tile = null; values = {}; store("sessionStorage", "ma_user", null); refreshSite();
-    $("loginErr").textContent = msg || ""; $("loginOk").textContent = ""; show("login");
+    if (token) api("ma_sign_out", { p_token: token });
+    clearDraft(); clearTimeout(pushT); user = null; acct = null; token = null; me = null; synced = {}; dirty = {}; tile = null; values = {};
+    store("sessionStorage", "ma_user", null); store("sessionStorage", "ma_me", null); store("sessionStorage", "ma_token", null); refreshSite();
+    $("loginErr").textContent = msg || ""; show("login");
   }
-  // an issued account is checked again whenever it moves on, so a temporary one stops on its end date even in an open tab
-  function stillAllowed() {
-    if (!user || isAdmin()) return !!user;
-    var a = getAcct(user), msg = a ? stateMsg(a) : "This device no longer holds access for that username.";
-    if (msg) { signOut(msg); return false; }
-    acct = a; return true;
-  }
-  // an access link opened on this device: keep the account here and go to the sign-in screen
-  function takeLink(text, typed) {
-    var m = /acct=([^&\s]+)/.exec(text || ""), a = m || typed ? readAcct(m ? m[1] : text) : null;
-    if (!m && !typed) return false;
-    try { if (m && window.history && history.replaceState) history.replaceState(null, "", location.pathname + location.search); } catch (e) { /* the address stays as it is */ }
-    if (user) { clearDraft(); user = null; acct = null; tile = null; values = {}; store("sessionStorage", "ma_user", null); refreshSite(); }
-    show("login");
-    var ok = $("loginOk"), err = $("loginErr"); ok.textContent = ""; err.textContent = "";
-    if (!a) { err.textContent = "That access link is not complete or has been changed. Ask for it to be sent again."; return true; }
-    var bad = stateMsg(a); if (bad) { err.textContent = bad; return true; }
-    if (!keepAcct(a)) { err.textContent = "This browser would not save the access. Allow site data for this page, or use another browser."; return true; }
-    $("loginUser").value = a.u; $("accCode").value = "";
-    ok.textContent = "Access for " + (trim(a.ph.name) || "this pharmacy") + " is ready on this device" + (a.exp ? " until " + fullDate(a.exp) : "") + ". Sign in as " + a.u + " with the password you were given.";
-    try { $("loginPass").focus(); } catch (e) { /* not focusable yet */ }
+  function stillAllowed() {                    // a temporary account stops on its end date even in an open tab
+    if (!user) return false;
+    if (acct && acct.exp && Date.now() > acct.exp) { signOut(whyMsg("ended", acct.exp)); return false; }
     return true;
+  }
+  function authFail(err) { if (WHY[err] || err === "ended") { signOut(whyMsg(err, acct && acct.exp)); return true; } return false; }
+
+  // ---- sharing between computers. The lists below live in this browser as before; every saved change is sent on, and each
+  // sign-in, return to the home screen or return to the tab brings in what other computers changed.
+  var LISTS = { ma_doctors: "doctors", ma_followups: "followups", ma_log: "activity" };
+  var synced = {}, dirty = {}, pushT = null, pushing = Promise.resolve(), lastPull = 0;
+  function rawGet(k) { try { return window.localStorage.getItem(k); } catch (e) { return null; } }
+  function rawSet(k, v) { try { if (v == null) window.localStorage.removeItem(k); else window.localStorage.setItem(k, v); } catch (e) { /* storage unavailable */ } }
+  function arr(json) { var a; try { a = JSON.parse(json || "[]"); } catch (e) { a = []; } return Array.isArray(a) ? a : []; }
+  function obj(json) { var o; try { o = JSON.parse(json || "null"); } catch (e) { o = null; } return o && typeof o === "object" && !Array.isArray(o) ? o : {}; }
+  function canon(v) {                          // the same text for the same item whatever order its fields come back in
+    if (Array.isArray(v)) return "[" + v.map(canon).join(",") + "]";
+    if (v && typeof v === "object") return "{" + Object.keys(v).sort().map(function (k) { return JSON.stringify(k) + ":" + canon(v[k]); }).join(",") + "}";
+    return JSON.stringify(v === undefined ? null : v);
+  }
+  function quick(str) {                        // a short fingerprint of an item (not for security)
+    var h1 = 0xdeadbeef, h2 = 0x41c6ce57, i, c;
+    for (i = 0; i < str.length; i++) { c = str.charCodeAt(i); h1 = Math.imul(h1 ^ c, 2654435761); h2 = Math.imul(h2 ^ c, 1597334677); }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909); h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return ("0000000" + (h2 >>> 0).toString(16)).slice(-8) + ("0000000" + (h1 >>> 0).toString(16)).slice(-8) + str.length.toString(16);
+  }
+  function idsOf(list) { var seen = {}; return list.map(function (it) { var f = quick(canon(it)); seen[f] = (seen[f] || 0) + 1; return f + "-" + seen[f]; }); }
+  function listDiff(oldL, newL) {
+    var oi = idsOf(oldL), ni = idsOf(newL), os = {}, ns = {};
+    oi.forEach(function (i) { os[i] = 1; }); ni.forEach(function (i) { ns[i] = 1; });
+    return { adds: newL.map(function (v, k) { return { id: ni[k], value: v }; }).filter(function (x) { return !os[x.id]; }), removes: oi.filter(function (i) { return !ns[i]; }) };
+  }
+  function union(base, extra) { var have = {}; idsOf(base).forEach(function (i) { have[i] = 1; }); var ei = idsOf(extra); return base.concat(extra.filter(function (v, k) { return !have[ei[k]]; })); }
+  function kvKeys() { var u = userId(user || ""); var m = {}; m["ma_usual_" + u] = "usual"; m["ma_profile_" + u] = "profile"; m["ma_usual_off_" + u] = "usual_off"; return m; }
+  function shared(key) { return key === "ma_site" || !!LISTS[key] || !!kvKeys()[key]; }
+  function touch(key) {
+    if (!token || !shared(key)) return;
+    dirty[key] = 1; clearTimeout(pushT); pushT = setTimeout(flush, 600);
+  }
+  function flush() { pushing = pushing.then(doFlush, doFlush); return pushing; }
+  async function doFlush() {
+    var keys = Object.keys(dirty), i;
+    for (i = 0; i < keys.length && token; i++) {
+      delete dirty[keys[i]];
+      var err = await pushKey(keys[i]);
+      if (err && authFail(err)) return;
+      if (err) dirty[keys[i]] = 1;              // no connection: kept, and sent with the next change or refresh
+    }
+  }
+  async function listPush(kind, oldL, newL) {
+    var d = listDiff(oldL, newL); if (!d.adds.length && !d.removes.length) return "";
+    for (var i = 0; i < d.adds.length || i === 0; i += 400) {   // in batches, so a long history goes up in pieces
+      var r = await api("ma_list_change", { p_token: token, p_kind: kind, p_adds: d.adds.slice(i, i + 400), p_removes: i === 0 ? d.removes : [] });
+      if (r.err) return r.err;
+    }
+    return "";
+  }
+  async function pushKey(key) {
+    var cur = rawGet(key), prev = synced[key] === undefined ? null : synced[key], err = "", r;
+    if (cur === prev) return "";
+    if (key === "ma_site") {
+      var c = obj(cur), p = obj(prev);
+      err = await listPush("staff", Array.isArray(p.staff) ? p.staff : [], Array.isArray(c.staff) ? c.staff : []); if (err) return err;
+      if (isAdmin() && trim(c.name) && trim(c.address) && ["name", "address", "phone", "fax"].some(function (f) { return trim(c[f]) !== trim(p[f]); })) {
+        r = await api("ma_admin_set_pharmacy", { p_token: token, p_pharmacy_id: null, p_pharmacy: { name: c.name, address: c.address, phone: c.phone, fax: c.fax } });
+        if (r.err) return r.err;
+      }
+    } else if (LISTS[key]) {
+      err = await listPush(LISTS[key], arr(prev), arr(cur)); if (err) return err;
+    } else {
+      var val = null; try { val = cur == null ? null : JSON.parse(cur); } catch (e) { val = cur; }
+      r = await api("ma_kv_set", { p_token: token, p_key: kvKeys()[key], p_value: val }); if (r.err) return r.err;
+    }
+    synced[key] = cur; return "";
+  }
+  async function pull() {
+    if (!token) return false;
+    await flush();
+    if (!token) return false;
+    var r = await api("ma_pull", { p_token: token }), d = r.data;
+    if (r.err || !d || !d.me) { if (r.err) authFail(r.err); return false; }
+    lastPull = Date.now(); setMe(d.me);
+    var ph = d.me.pharmacy || {}, lists = d.lists || {}, kv = d.kv || {}, flag = "ma_joined_" + ph.id, first = !rawGet(flag), local = obj(rawGet("ma_site"));
+    // the first time a computer joins: what it already holds for this same pharmacy is added to the shared copy, not thrown away
+    var mine = first && trim(local.address) && normAddr(local.address) === normAddr(ph.address), k, key;
+    var siteNow = { named: true, name: ph.name || "", address: ph.address || "", phone: ph.phone || "", fax: ph.fax || "", staff: lists.staff || [] };
+    function take(key, serverJson, mergedJson) {
+      if (first && !mine && rawGet(key) != null && rawGet("ma_before_" + key) == null) rawSet("ma_before_" + key, rawGet(key));   // another pharmacy's data was here: set aside, not lost
+      synced[key] = serverJson;
+      if (mine && mergedJson !== serverJson) { rawSet(key, mergedJson); dirty[key] = 1; } else rawSet(key, serverJson);
+    }
+    var siteJson = JSON.stringify(siteNow), siteMerged = siteJson;
+    if (mine) {
+      var keep = isAdmin() ? local : siteNow;    // the administrator's own setup on this computer stands; others take the shared details
+      siteMerged = JSON.stringify({ named: true, name: trim(keep.name) || siteNow.name, address: trim(keep.address) || siteNow.address, phone: trim(keep.phone) || siteNow.phone, fax: trim(keep.fax) || siteNow.fax,
+        staff: union(siteNow.staff, Array.isArray(local.staff) ? local.staff.filter(function (x) { return x && trim(x.name); }) : []) });
+    }
+    take("ma_site", siteJson, siteMerged);
+    for (key in LISTS) { var sv = lists[LISTS[key]] || []; take(key, JSON.stringify(sv), JSON.stringify(mine ? union(sv, arr(rawGet(key))) : sv)); }
+    var kk = kvKeys();
+    for (key in kk) {
+      k = kk[key];
+      if (kv[k] !== undefined) { var js = typeof kv[k] === "string" ? kv[k] : JSON.stringify(kv[k]); synced[key] = js; rawSet(key, js); }
+      else if (rawGet(key) != null && first) { synced[key] = null; dirty[key] = 1; }      // this sign-in's own saved details go up once
+      else { synced[key] = null; rawSet(key, null); }
+    }
+    rawSet(flag, "1");
+    if (Object.keys(dirty).length) { clearTimeout(pushT); pushT = setTimeout(flush, 50); }
+    refreshSite();
+    return true;
+  }
+  function freshen() {                         // bring in other computers' changes, at most twice a minute, without disturbing an open form
+    if (!token || Date.now() - lastPull < 30000) return;
+    lastPull = Date.now();
+    pull().then(function (ok) { if (ok && user && !$("view-home").hidden) { renderFollowups(); $("offBar").hidden = !!token; } });
   }
 
   // ---------------------------------------------------------------- form state
@@ -1269,7 +1358,7 @@
       var k = docKey(formDoctor());
       store("localStorage", "ma_doctors", JSON.stringify(loadDoctors().filter(function (o) { return docKey(o) !== k; }))); renderDoctors();
     });
-    add(card("Prescriber (the patient's doctor)", "The patient's family doctor or nurse practitioner. A new doctor is saved on this device when you download; next time, start typing the last name and pick them to fill in the rest.",
+    add(card("Prescriber (the patient's doctor)", "The patient's family doctor or nurse practitioner. A new doctor is saved for this pharmacy when you download; next time, start typing the last name and pick them to fill in the rest.",
       h("label", { class: "chk", for: "noPcpTop" }, noPcp, h("span", { text: "No primary care provider (nobody to notify, no doctor letter)" })),
       h("div", { id: "docFields", class: "stack" }, h("datalist", { id: "docList" }),
       grid(lastFld, input("prescriber_first_name", "First name"), input("prescriber_fax", "Fax no.", { mode: "tel" })),
@@ -1372,7 +1461,7 @@
       h("div", { id: "pharmManual" }, grid(input("pharmacist_name", "Pharmacist name"), input("ocp_number", "OCP number"))),
       tile.own ? null : input("monitoring_next_steps", "Monitoring parameters / next steps", { area: true, rows: 2, wide: true }),
       fuChips, grid(input("__fu_due", "Planned follow-up date (printed on the patient sheet)", { type: "date" })),
-      check("__fu_list", "Add this follow-up to the reminder list on this device"),
+      check("__fu_list", "Add this follow-up to the pharmacy's reminder list"),
       h("div", { id: "fuRefWrap" }, grid(input("__fu_ref", "Reminder label (initials only, no full names)"))),
       tile.own ? null : more("fu", "follow-up completed (filled in after you check in with the patient)", ["followup_notes", "followup_date", "followup_phone", "followup_in_person"],
         input("followup_notes", "Follow-up with patient completed (safety, efficacy)", { wide: true }),
@@ -1473,7 +1562,7 @@
     $("btnHome").hidden = view === "home" || view === "login";
     window.scrollTo(0, 0);
   }
-  function goHome() { if (!stillAllowed()) return; renderHome(); show("home"); }
+  function goHome() { if (!stillAllowed()) return; renderHome(); show("home"); freshen(); }
 
   // ---- home: search, most used, a form to resume, follow-ups due
   var ALIAS = { "Allergies": "hay fever seasonal sneezing", "Oral Thrush": "candida mouth yeast", "Eye Infections": "pink eye pinkeye", "Hemorrhoids": "piles",
@@ -1516,6 +1605,7 @@
       bar.appendChild(h("span", { text: "You left a " + d.label + " form unfinished " + mins + " min ago. It is cleared after an hour." })); bar.appendChild(res); bar.appendChild(drop);
     }
     $("setupBar").hidden = siteReady() || !isAdmin();
+    $("offBar").hidden = !!token;
     var tb = $("trialBar"); tb.hidden = !(acct && acct.exp);
     if (acct && acct.exp) { var dl = daysLeft(acct); tb.firstChild.textContent = "Temporary access for " + (site.name || "this pharmacy") + ": ends " + fullDate(acct.exp) + " (" + (dl < 1 ? "last day" : dl === 1 ? "1 day left" : dl + " days left") + ")."; }
     renderFollowups();
@@ -1558,10 +1648,10 @@
       var n = trim(li.querySelector(".st-name").value), o = trim(li.querySelector(".st-ocp").value);
       if (n) st.staff.push({ name: n, ocp: o });
     });
-    var key = acct ? "ma_staff_" + userId(acct.u) : "ma_site";   // an issued account saves its pharmacist list only
-    store("localStorage", key, JSON.stringify(acct ? st.staff : st)); refreshSite(); renderSetup();
-    var ok = store("localStorage", key) != null;
-    $("setupNote").textContent = ok ? "Saved on this device. New forms use these details." : "This browser would not save the details. They will last until the tab is closed.";
+    if (site.locked) { st.name = site.name; st.address = site.address; st.phone = site.phone; st.fax = site.fax; }   // an issued account saves its pharmacist list only
+    store("localStorage", "ma_site", JSON.stringify(st)); refreshSite(); renderSetup();
+    var ok = store("localStorage", "ma_site") != null;
+    $("setupNote").textContent = ok ? (token ? "Saved. Every computer signed in for this pharmacy gets these details." : "Saved on this device. New forms use these details.") : "This browser would not save the details. They will last until the tab is closed.";
     $("setupNote").className = "note " + (ok ? "good" : "bad");
   }
 
@@ -1606,63 +1696,58 @@
   }
   // ---------------------------------------------------------------- user management (administrator only)
   function usersNote(msg, bad) { var n = $("usersNote"); n.textContent = msg; n.className = "note" + (bad ? " bad" : msg ? " good" : ""); }
-  var SITE_URL = "https://pharmacy1261.github.io/minor-ailment-forms/";
-  function linkFor(code) {                    // links always open the public site, wherever this copy of the page is running
-    var here = /^https?:$/.test(location.protocol) && /(\.github\.io|^localhost|^127\.0\.0\.1)$/.test(location.hostname);
-    return (here ? location.origin + location.pathname : SITE_URL) + "#acct=" + code;
-  }
-  function inviteFor(a) {
-    return "You have access to Minor Ailment Forms for " + (trim(a.ph.name) || "your pharmacy") + (a.exp ? " until " + fullDate(a.exp) : "") + ".\n\n" +
-      "1. Open this link once on each computer or tablet you will use at the pharmacy:\n" + linkFor(a.code) + "\n\n" +
-      "2. Sign in with the username " + a.u + " and the password I give you separately.\n\n" +
-      "The forms print this pharmacy's name and address on every page, so the sign-in is for this location only.";
-  }
   function fillAcctPharmacy() {
     var own = loadSite();
     $("accPhName").value = own.name || ""; $("accPhAddress").value = own.address || ""; $("accPhPhone").value = own.phone || ""; $("accPhFax").value = own.fax || "";
   }
-  function showIssued(a) {
-    var box = $("issuedCard"); box.hidden = !a; if (!a) return;
-    $("issuedSum").textContent = a.u + " \u00b7 " + (a.exp ? "temporary, ends " + fullDate(a.exp) : "permanent") + " \u00b7 " + trim(a.ph.name) + ", " + trim(a.ph.address);
-    $("accLink").value = linkFor(a.code);
-    $("btnCopyLink").onclick = function () { copyText(linkFor(a.code), $("btnCopyLink")); };
-    $("btnCopyInvite").onclick = function () { copyText(inviteFor(a), $("btnCopyInvite")); };
-  }
-  function loadUsers() {
+  async function loadUsers() {
     var list = $("userList"); list.textContent = "";
-    list.appendChild(h("li", {}, h("span", {}, h("strong", { text: ADMIN.name })), h("span", { class: "tag", text: "Administrator" })));
-    loadList("ma_issued").sort(function (a, b) { return b.iat - a.iat; }).forEach(function (rec) {
-      var a = readAcct(rec.code); if (!a) return;
-      var st = acctState(a), label = st === "off" ? "Switched off" : st === "ended" ? "Ended " + fullDate(a.exp) : a.exp ? "Temporary \u00b7 ends " + fullDate(a.exp) : "Permanent";
-      var cp = h("button", { type: "button", class: "ghost small", text: "Show link" }), rm = h("button", { type: "button", class: "ghost small", text: "Remove" });
-      cp.addEventListener("click", function () { showIssued(a); $("issuedCard").scrollIntoView({ block: "nearest" }); });
-      rm.addEventListener("click", function () {
-        saveList("ma_issued", loadList("ma_issued").filter(function (o) { return o.code !== rec.code; })); dropAcct(a.u); showIssued(null); loadUsers();
-        usersNote("Removed " + a.u + " from this list and from this device." + (st === "ok" ? " A device that already opened its link can still sign in" + (a.exp ? " until " + fullDate(a.exp) : "") + ". To stop it sooner, the account's ID (" + a.id + ") has to go on the site's blocked list." : ""));
-      });
-      list.appendChild(h("li", {}, h("span", { class: "acc" }, h("strong", { text: a.u }), h("small", { text: [trim(a.ph.name), trim(a.ph.address)].filter(Boolean).join(", ") + " \u00b7 ID " + a.id })),
-        h("span", { class: "acts" }, h("span", { class: "tag" + (st === "ok" ? "" : " off"), text: label }), cp, rm)));
+    $("userForm").hidden = !token;
+    if (!token) { $("listNote").textContent = "This computer is not connected to the sign-in service, so accounts can't be shown or changed. Check the internet connection, then sign out and in again."; return; }
+    $("listNote").textContent = "Loading\u2026";
+    var r = await api("ma_admin_accounts", { p_token: token });
+    if (r.err) { if (!authFail(r.err)) $("listNote").textContent = "The account list could not be loaded. Check the internet connection and reopen this screen."; return; }
+    $("listNote").textContent = "A temporary account stops working on its end date by itself. Switching an account off signs it out everywhere at once.";
+    (r.data || []).forEach(function (a) {
+      var ph = a.pharmacy || {}, ended = a.exp && Date.now() > a.exp, admin = a.role === "admin";
+      var label = admin ? "Administrator" : a.disabled ? "Switched off" : ended ? "Ended " + fullDate(a.exp) : a.exp ? "Temporary \u00b7 ends " + fullDate(a.exp) : "Permanent";
+      var acts = h("span", { class: "acts" }, h("span", { class: "tag" + (!admin && (a.disabled || ended) ? " off" : ""), text: label }));
+      if (!admin) {
+        var tg = h("button", { type: "button", class: "ghost small", text: a.disabled ? "Switch on" : "Switch off" }), rm = h("button", { type: "button", class: "ghost small", text: "Remove" });
+        var act = async function (btn, action, done) {
+          btn.disabled = true;
+          var x = await api("ma_admin_update_account", { p_token: token, p_id: a.id, p_action: action });
+          if (x.err || (x.data && x.data.error)) { btn.disabled = false; if (!authFail(x.err)) usersNote("That change could not be saved. Check the internet connection and try again.", true); return; }
+          usersNote(done); loadUsers();
+        };
+        tg.addEventListener("click", function () { act(tg, a.disabled ? "on" : "off", a.disabled ? a.username + " can sign in again." : a.username + " is switched off and signed out everywhere."); });
+        rm.addEventListener("click", function () {
+          if (rm.dataset.sure) return act(rm, "delete", "Removed " + a.username + ".");
+          rm.dataset.sure = "1"; rm.textContent = "Remove for good?"; setTimeout(function () { delete rm.dataset.sure; rm.textContent = "Remove"; }, 4000);
+        });
+        acts.appendChild(tg); acts.appendChild(rm);
+      }
+      list.appendChild(h("li", {}, h("span", { class: "acc" }, h("strong", { text: a.username }),
+        h("small", { text: [trim(ph.name), trim(ph.address)].filter(Boolean).join(", ") + (a.last_login ? " \u00b7 last signed in " + fullDate(a.last_login) : admin ? "" : " \u00b7 not signed in yet") })), acts));
     });
   }
-  function addUser(ev) {
+  async function addUser(ev) {
     ev.preventDefault();
-    if (!isAdmin()) return;
+    if (!isAdmin() || !token) return;
     var name = $("newUser").value.trim(), pass = $("newPass").value, id = userId(name), temp = $("typeTemp").checked, days = Math.round(+$("newDays").value);
     var ph = { name: trim($("accPhName").value), address: trim($("accPhAddress").value), phone: fmtPhone($("accPhPhone").value), fax: fmtPhone($("accPhFax").value) };
     if (!NAME_OK.test(id)) return usersNote("Usernames are 2 to 24 letters, numbers, dots, dashes or underscores.", true);
-    if (id === userId(ADMIN.name)) return usersNote("That username is taken.", true);
-    if (loadList("ma_issued").some(function (o) { var x = readAcct(o.code); return x && userId(x.u) === id; })) return usersNote("That username is already on the list. Remove it first, or pick another.", true);
     if (pass.length < 6) return usersNote("Use a password of at least 6 characters.", true);
     if (temp && !(days >= 1 && days <= 90)) return usersNote("A temporary account lasts 1 to 90 days.", true);
     if (!ph.name || !ph.address) return usersNote("Enter the name and address of the pharmacy this account is for.", true);
-    var end = new Date(); end.setDate(end.getDate() + days); end.setHours(23, 59, 59, 0);
-    var salt = newSalt().slice(0, 16), a = { v: 1, id: newSalt().slice(0, 8), u: name, s: salt, h: pwHash(pass, salt).slice(0, 32), t: temp ? "temp" : "perm", iat: Date.now(), exp: temp ? end.getTime() : 0, ph: ph };
-    a = readAcct(packAcct(a));
-    var l = loadList("ma_issued"); l.push({ code: a.code, iat: a.iat }); saveList("ma_issued", l);
-    keepAcct(a);                                // ready on this device as well
+    var btn = $("btnCreate"); btn.disabled = true; usersNote("Creating\u2026");
+    var r = await api("ma_admin_create_account", { p_token: token, p_username: name, p_secret: secretFor(name, pass), p_days: temp ? days : null, p_pharmacy: ph }), d = r.data || {};
+    btn.disabled = false;
+    if (r.err) { if (!authFail(r.err)) usersNote("The account could not be created. Check the internet connection and try again.", true); return; }
+    if (d.error) return usersNote(d.error === "taken" ? "That username is taken." : d.error === "pharmacy" ? "Enter the name and address of the pharmacy this account is for." : "The account could not be created (" + d.error + ").", true);
     $("newUser").value = ""; $("newPass").value = "";
-    usersNote("Created " + a.u + ". Send the link below, and give the password separately.");
-    showIssued(a); loadUsers();
+    usersNote("Created " + name + (d.exp ? ", ending " + fullDate(d.exp) : "") + ". Give them the username and password; it works on any computer.");
+    loadUsers();
   }
 
   // ---------------------------------------------------------------- wiring
@@ -1672,16 +1757,15 @@
     btn.disabled = true; err.textContent = "Checking…";
     var msg = await signIn($("loginUser").value, $("loginPass").value);
     btn.disabled = false; err.textContent = msg;
-    if (!msg) { $("loginPass").value = ""; $("loginOk").textContent = ""; store("sessionStorage", "ma_user", user); refreshSite(); goHome(); }
+    if (!msg) { $("loginPass").value = ""; if (token) { lastPull = Date.now(); await pull(); } if (user) { refreshSite(); goHome(); } }
   });
   window.__maTest.qtyFrom = qtyFrom; window.__maTest.hcnOk = hcnOk; window.__maTest.dobTyping = dobTyping; window.__maTest.hcnTyping = hcnTyping;
   window.__maTest.fmtPhone = fmtPhone; window.__maTest.fmtHcn = fmtHcn; window.__maTest.ageText = ageText;
   $("btnOut").addEventListener("click", function () { signOut(""); });
-  $("btnAccCode").addEventListener("click", function () { takeLink($("accCode").value, true); });
   $("btnAccMine").addEventListener("click", fillAcctPharmacy);
   $("typeTemp").addEventListener("change", function () { $("daysFld").hidden = false; });
   $("typePerm").addEventListener("change", function () { $("daysFld").hidden = true; });
-  window.addEventListener("hashchange", function () { takeLink(location.hash, false); });
+  window.addEventListener("focus", freshen);
   $("btnHome").addEventListener("click", goHome);
   $("btnSetup").addEventListener("click", function () { renderSetup(); show("setup"); });
   $("btnSetupNow").addEventListener("click", function () { renderSetup(); show("setup"); });
@@ -1709,7 +1793,7 @@
     saveList("ma_reports", reps.slice(-100)); $("reportText").value = ""; $("reportBox").hidden = true;
     note("Saved your report. It is listed on the Activity screen, ready to copy and send to whoever looks after the forms.");
   });
-  $("btnUsers").addEventListener("click", function () { if (isAdmin()) { usersNote(""); showIssued(null); if (!trim($("accPhName").value) && !trim($("accPhAddress").value)) fillAcctPharmacy(); show("users"); loadUsers(); } });
+  $("btnUsers").addEventListener("click", function () { if (isAdmin()) { usersNote(""); if (!trim($("accPhName").value) && !trim($("accPhAddress").value)) fillAcctPharmacy(); show("users"); loadUsers(); } });
   $("userForm").addEventListener("submit", addUser);
   $("btnDownload").addEventListener("click", download);
   $("btnClear").addEventListener("click", function () { $("clearAsk").hidden = false; });
@@ -1752,11 +1836,13 @@
   if (hot && hot.snapshot) { try { hot.snapshot(function () { return tile && !$("view-form").hidden ? { label: tile.label, values: values } : {}; }); } catch (e) { /* no hot reload here */ } }
   function boot(d) {
     if (booted) return; booted = true;
-    if (takeLink(location.hash, false)) return;
-    var back = store("sessionStorage", "ma_user");
+    var back = store("sessionStorage", "ma_user"), tk = store("sessionStorage", "ma_token"), cached = null;
+    try { cached = JSON.parse(store("sessionStorage", "ma_me") || "null"); } catch (e) { cached = null; }
     if (!back || userId(back) === OLD_ADMIN) { store("sessionStorage", "ma_user", null); show("login"); return; }
-    user = back;
-    if (!isAdmin()) { acct = getAcct(back); if (!acct) { signOut(""); return; } if (!stillAllowed()) return; }
+    if (tk && cached && cached.username) { token = tk; setMe(cached); }      // a tab reloaded while signed in: carry on, and check with the database behind it
+    else if (userId(back) === userId(ADMIN.name)) user = ADMIN.name;           // the administrator working without a connection
+    else { signOut(""); return; }
+    if (!stillAllowed()) return;
     refreshSite(); goHome();
     if (d && d.label && d.values && resumeForm(d)) show("form");
   }
